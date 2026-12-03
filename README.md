@@ -39,6 +39,10 @@ close (see `scripts/local.mjs`).
 
 ## Publish
 
+Every push to `main` publishes the site automatically (GitHub Actions,
+`.github/workflows/firebase-hosting-merge.yml`): it installs, lints, builds and
+publishes to both addresses. To publish by hand, or to publish `firestore.rules`:
+
 ```sh
 firebase login
 npm run deploy:web     # builds, then publishes the site and firestore.rules

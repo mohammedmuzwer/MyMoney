@@ -25,7 +25,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      # Not `npm ci`: package-lock.json is written on Windows, where npm leaves
+      # out @emnapi/* (needed only by Vite's optional WebAssembly build), and
+      # newer npm on Linux refuses that lock file. `npm install` fills the gap
+      # and otherwise keeps the locked versions.
+      - run: npm install --no-audit --no-fund
       - run: npm run lint
       # firebase.json's predeploy builds the site (npm run build:web),
       # so a type error stops the publish and the live site stays as it was.

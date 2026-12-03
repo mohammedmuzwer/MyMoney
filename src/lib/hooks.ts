@@ -1,0 +1,170 @@
+import { useEffect, useMemo, useState } from "react";
+import { runAutoTopUp, subscribeBillPayments, subscribeEntriesSince, subscribeMonthTransactions, syncDailyPayments } from "./transactions";
+import { billsForMonth, isAutoDaily } from "./bills";
+import { activeTopUp, SPEED_DAYS, topUpOutlook, topUpsNeeded, type TopUpOutlook } from "./topUp";
+import { toDateInput, txnDate } from "./entries";
+import { loanSavedAt } from "./forecast";
+import { useAppStore } from "./store";
+import type { Transaction } from "./types";
+
+/** Wallets being topped up right now, so one dip is handled once. */
+const toppingUp = new Set<string>();
+
+/**
+ * Auto top-up (like PhonePe's): whenever a wallet with a top-up rule goes
+ * below its line, log a "Top up" from the rule's account.
+ */
+export function useAutoTopUps() {
+  const loaded = useAppStore((s) => s.loaded);
+  const accounts = useAppStore((s) => s.accounts);
+  useEffect(() => {
+    if (!loaded) return;
+    for (const a of accounts) {
+      const rule = activeTopUp(a);
+      if (!rule || toppingUp.has(a.id) || !topUpsNeeded(a.balance ?? 0, rule)) continue;
+      toppingUp.add(a.id);
+      runAutoTopUp(a.id)
+        .catch((err) => console.error(`Auto top-up of ${a.name} failed`, err))
+        .finally(() => toppingUp.delete(a.id));
+    }
+  }, [loaded, accounts]);
+}
+
+/** The last daily-payment state brought up to date, so each change runs once. */
+let lastDailySync = "";
+
+/**
+ * Keep daily payments (₹60 of gold every day) logged up to today: on opening
+ * the app, when the payments change, and when the app comes back to the
+ * front on a new day.
+ */
+export function useDailyPayments() {
+  const loaded = useAppStore((s) => s.loaded);
+  const bills = useAppStore((s) => s.bills);
+  const [today, setToday] = useState(() => toDateInput(new Date()));
+
+  useEffect(() => {
+    const check = () => setToday(toDateInput(new Date()));
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const daily = bills.filter((b) => isAutoDaily(b) && b.isActive);
+    if (daily.length === 0) return;
+    const key = today + JSON.stringify(daily.map((b) => [b.id, b.amount, b.accountId, b.lastPaidDate]));
+    if (key === lastDailySync) return;
+    lastDailySync = key;
+    syncDailyPayments(daily).catch((err) => {
+      console.error("Daily payments couldn't be brought up to date", err);
+      lastDailySync = "";
+    });
+  }, [loaded, bills, today]);
+}
+
+/**
+ * Every entry dated in the given month, kept live. Null while loading.
+ */
+export function useMonthEntries(year: number, month: number): Transaction[] | null {
+  const key = `${year}-${month}`;
+  const [loaded, setLoaded] = useState<{ key: string; txns: Transaction[] } | null>(null);
+
+  useEffect(
+    () => subscribeMonthTransactions(year, month, (txns) => setLoaded({ key, txns })),
+    [year, month, key],
+  );
+
+  return loaded?.key === key ? loaded.txns : null;
+}
+
+/**
+ * Entries from the last SPEED_DAYS days and the whole current month, kept
+ * live. Null while loading. Every screen asks for the same start day, so
+ * they share one listener.
+ */
+function useRecentEntries(): Transaction[] | null {
+  const now = new Date();
+  const windowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (SPEED_DAYS - 1));
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const since = windowStart < monthStart ? windowStart : monthStart;
+  const key = since.toISOString();
+  const [loaded, setLoaded] = useState<{ key: string; txns: Transaction[] } | null>(null);
+  useEffect(() => subscribeEntriesSince(new Date(key), (txns) => setLoaded({ key, txns })), [key]);
+  return loaded?.key === key ? loaded.txns : null;
+}
+
+/**
+ * For each wallet with auto top-up: the chance it needs one before the month
+ * ends, from its balance, what's still due from it and how fast it's spent.
+ * Null while loading.
+ */
+export function useTopUpOutlooks(): TopUpOutlook[] | null {
+  const accounts = useAppStore((s) => s.accounts);
+  const bills = useAppStore((s) => s.bills);
+  const entries = useRecentEntries();
+  return useMemo(() => {
+    if (!entries) return null;
+    const now = new Date();
+    const due = billsForMonth(bills, now.getFullYear(), now.getMonth(), now, entries).filter((d) => !d.paid);
+    const out: TopUpOutlook[] = [];
+    for (const wallet of accounts) {
+      const rule = activeTopUp(wallet);
+      const from = rule && accounts.find((a) => a.id === rule.fromAccountId);
+      if (!rule || !from) continue;
+      const stillToPay = due.filter((d) => d.bill.accountId === wallet.id).reduce((s, d) => s + d.left, 0);
+      out.push(topUpOutlook({ wallet, from, rule, entries, stillToPay, now }));
+    }
+    return out;
+  }, [accounts, bills, entries]);
+}
+
+/** True when the viewport is at least the laptop breakpoint (1024px). */
+export function useIsWide() {
+  const query = "(min-width: 1024px)";
+  const [wide, setWide] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const onChange = () => setWide(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return wide;
+}
+
+/**
+ * For each loan with an EMI payment: what's been paid toward it since the
+ * loan was last saved, so the forecast knows what's still owed. Live, so
+ * marking this month's EMI paid moves the forecast straight away.
+ */
+export function useLoanPayments(): Record<string, number> {
+  const loans = useAppStore((s) => s.loans);
+  const bills = useAppStore((s) => s.bills);
+  const links = useMemo(
+    () =>
+      loans.flatMap((loan) => {
+        const bill = bills.find((b) => b.linkedLoanId === loan.id);
+        return bill ? [{ loanId: loan.id, billId: bill.id, since: loanSavedAt(loan).getTime() }] : [];
+      }),
+    [loans, bills],
+  );
+  const key = JSON.stringify(links);
+  const [paid, setPaid] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const stops = links.map(({ loanId, billId, since }) =>
+      subscribeBillPayments(billId, (rows) => {
+        const total = rows.filter((t) => txnDate(t).getTime() > since).reduce((s, t) => s + (t.amount || 0), 0);
+        setPaid((p) => (p[loanId] === total ? p : { ...p, [loanId]: total }));
+      }),
+    );
+    return () => stops.forEach((stop) => stop());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `links`
+  }, [key]);
+
+  return paid;
+}

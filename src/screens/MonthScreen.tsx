@@ -1,0 +1,457 @@
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ChevronDown } from "lucide-react";
+import { useAppStore, isCurrentMonth } from "../lib/store";
+import { useMonthEntries, useTopUpOutlooks } from "../lib/hooks";
+import { TopUpChanceLine } from "../components/TopUpChance";
+import { summarize } from "../lib/entries";
+import { billsForMonth, entryTypeForBill, isAutoDaily, type BillInMonth } from "../lib/bills";
+import type { Account, Transaction } from "../lib/types";
+import { AccountSheet } from "../components/AccountSheet";
+import { NextMonths } from "../components/NextMonths";
+import { markBillPaid } from "../lib/transactions";
+import { lookupCategory } from "../lib/categories";
+import { cardLimitLeft, netWorthParts } from "../lib/wealth";
+import { exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
+import { MonthSwitcher, EntryList } from "../components/entries";
+import { AccountForm } from "./settings/AccountForm";
+import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, Sheet, Spinner } from "../components/ui";
+import { cx } from "../components/styles";
+
+export default function MonthScreen() {
+  const month = useAppStore((s) => s.month);
+  const accounts = useAppStore((s) => s.accounts);
+  const investments = useAppStore((s) => s.investments);
+  const loans = useAppStore((s) => s.loans);
+  const loaded = useAppStore((s) => s.loaded);
+  const openEntry = useAppStore((s) => s.openEntry);
+  const editEntry = useAppStore((s) => s.editEntry);
+  const entries = useMonthEntries(month.year, month.month);
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [checking, setChecking] = useState<Account | null>(null);
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+
+  const summary = useMemo(() => summarize(entries ?? []), [entries]);
+  const worth = netWorthParts(accounts, investments, loans);
+  const monthName = monthLabel(month.year, month.month).split(" ")[0];
+
+  if (!loaded) return <Spinner />;
+
+  if (accounts.length === 0) {
+    return (
+      <>
+        <Card className="mx-auto mt-6 max-w-md">
+          <EmptyState
+            icon={<Wallet className="h-5 w-5" />}
+            title="Add your first account"
+            body="Your bank account, UPI or cash. Then log your salary and what you spend, and this page shows your month."
+            action={<Button variant="primary" onClick={() => setAddingAccount(true)}>Add account</Button>}
+          />
+        </Card>
+        <AccountForm open={addingAccount} onClose={() => setAddingAccount(false)} />
+      </>
+    );
+  }
+
+  const noIncomeYet = entries !== null && summary.income === 0 && isCurrentMonth(month);
+
+  return (
+    <div>
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <MonthSwitcher />
+        <Link to="/wealth" className="hidden items-center gap-1.5 text-sm text-ink-2 hover:text-ink sm:flex">
+          Net worth <Money value={worth.total} className="font-semibold" />
+        </Link>
+      </header>
+
+      {noIncomeYet && (
+        <div className="mb-4 flex items-center gap-3 rounded-card border border-line bg-income-bg px-4 py-3">
+          <Briefcase className="h-5 w-5 shrink-0 text-income" />
+          <p className="flex-1 text-sm text-ink">Salary not logged for {monthName} yet.</p>
+          <Button size="sm" variant="secondary" onClick={() => openEntry({ mode: "income", category: "Salary" })}>
+            Log salary
+          </Button>
+        </div>
+      )}
+
+      <SummaryCard summary={summary} loading={entries === null} monthName={monthName} />
+
+      <AccountTiles accounts={accounts} onOpen={setChecking} />
+
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <WhereItWent summary={summary} />
+        <DueThisMonth entries={entries} />
+        {isCurrentMonth(month) && <NextMonths entries={entries} />}
+        <MoneyIn summary={summary} />
+        <Card>
+          <CardHeader
+            title="Recent entries"
+            action={
+              <Link to="/entries" className="flex items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
+                See all <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            }
+          />
+          {entries === null ? (
+            <Spinner />
+          ) : entries.length === 0 ? (
+            <p className="py-6 text-center text-sm text-ink-3">Nothing logged in {monthName} yet.</p>
+          ) : (
+            <EntryList entries={entries.slice(0, 6)} onOpen={editEntry} />
+          )}
+        </Card>
+      </div>
+
+      <AccountSheet account={checking} onClose={() => setChecking(null)} onEdit={setEditingAccount} />
+      <AccountForm open={!!editingAccount} onClose={() => setEditingAccount(null)} account={editingAccount} />
+    </div>
+  );
+}
+
+/** Each account's balance; tap one (say the PhonePe wallet) to check it. */
+function AccountTiles({ accounts, onOpen }: { accounts: Account[]; onOpen: (a: Account) => void }) {
+  const outlooks = useTopUpOutlooks();
+  return (
+    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
+      {accounts.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          onClick={() => onOpen(a)}
+          className="min-w-0 rounded-card border border-line bg-surface px-4 py-3.5 text-left shadow-card transition-[border-color,transform] duration-150 hover:border-line-strong active:scale-[0.98]"
+        >
+          <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink-2">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.color || "var(--text-3)" }} />
+            <span className="truncate">{a.name}</span>
+          </span>
+          <Money value={a.balance} exact tone={a.balance < 0 ? "expense" : "neutral"} className="figure mt-1 block text-[21px] leading-tight" />
+          {cardLimitLeft(a) !== null && (
+            <span className="mt-0.5 block truncate text-[12px] text-ink-3">
+              <Money value={cardLimitLeft(a) ?? 0} exact /> left to spend
+            </span>
+          )}
+          {outlooks?.filter((o) => o.wallet.id === a.id).map((o) => <TopUpChanceLine key={o.wallet.id} o={o} />)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SummaryCard({
+  summary,
+  loading,
+  monthName,
+}: {
+  summary: ReturnType<typeof summarize>;
+  loading: boolean;
+  monthName: string;
+}) {
+  const { income, spent, invested, left } = summary;
+  const scale = Math.max(income, spent + invested, 1);
+  const w = (n: number) => `${Math.max(0, (n / scale) * 100)}%`;
+  return (
+    <section className={cx("hero rounded-[26px] p-5 transition-opacity sm:p-7", loading && "opacity-70")}>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[13px] font-semibold tracking-[0.02em] text-on-hero-2">
+          {left < 0 ? `More went out than came in, ${monthName}` : `Left from ${monthName}`}
+        </p>
+        {income > 0 && (
+          <span className="shrink-0 rounded-full bg-hero-2 px-2.5 py-1 text-[12px] font-semibold text-on-hero-2">
+            {pct(Math.max(0, left), income)}% of income left
+          </span>
+        )}
+      </div>
+      <Money
+        value={left}
+        tone="inherit"
+        className={cx("figure mt-2 block text-[44px] leading-none sm:text-[52px]", left < 0 ? "text-hero-spent" : "text-on-hero")}
+      />
+      {/* Where the income went: spent, invested, and what's left (gold). */}
+      <div className="my-5 flex h-1.5 gap-[3px] overflow-hidden rounded-full bg-hero-track" aria-hidden="true">
+        <div className="rounded-full bg-hero-spent" style={{ width: w(spent) }} />
+        <div className="rounded-full bg-hero-invest" style={{ width: w(invested) }} />
+        <div className="rounded-full bg-hero-gold" style={{ width: w(left) }} />
+      </div>
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <Stat label="Income" value={income} dot="bg-on-hero" />
+        <Stat label="Spent" value={spent} dot="bg-hero-spent" />
+        <Stat label="Invested" value={invested} dot="bg-hero-invest" />
+      </div>
+    </section>
+  );
+}
+
+function Stat({ label, value, dot }: { label: string; value: number; dot: string }) {
+  return (
+    <div className="min-w-0 rounded-2xl bg-hero-2 px-3 py-2.5 sm:px-4 sm:py-3">
+      <p className="flex items-center gap-1.5 text-[12px] font-semibold text-on-hero-2">
+        <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
+        {label}
+      </p>
+      <Money value={value} tone="inherit" className="figure mt-0.5 block truncate text-[18px] text-on-hero sm:text-[22px]" />
+    </div>
+  );
+}
+
+function WhereItWent({ summary }: { summary: ReturnType<typeof summarize> }) {
+  const custom = useAppStore((s) => s.categories);
+  const rows = summary.spentBy;
+  const top = rows.slice(0, 6);
+  const rest = rows.slice(6).reduce((s, r) => s + r.amount, 0);
+  const max = Math.max(...rows.map((r) => r.amount), 1);
+  return (
+    <Card>
+      <CardHeader title="Where it went" sub={summary.spent > 0 ? `${rupees(summary.spent)} spent` : undefined} />
+      {rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-ink-3">No spending logged.</p>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {[...top, ...(rest > 0 ? [{ name: "Everything else", amount: rest }] : [])].map((r) => {
+            const look = lookupCategory("expense", r.name, custom);
+            return (
+              <li key={r.name}>
+                <div className="mb-1 flex items-center justify-between gap-2 text-sm">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span aria-hidden="true">{r.name === "Everything else" ? "•" : look.emoji}</span>
+                    <span className="truncate text-ink">{r.name}</span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-[12px] text-ink-3">{pct(r.amount, summary.spent)}%</span>
+                    <Money value={r.amount} className="font-medium" />
+                  </span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+                  <div className="h-full rounded-full" style={{ width: `${(r.amount / max) * 100}%`, background: look.color }} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function MoneyIn({ summary }: { summary: ReturnType<typeof summarize> }) {
+  return (
+    <Card>
+      <CardHeader title="Money in and invested" />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <BreakdownList title="Came from" rows={summary.incomeBy} kind="income" tone="income" />
+        <BreakdownList title="Invested in" rows={summary.investedBy} kind="invest" tone="invest" />
+      </div>
+    </Card>
+  );
+}
+
+function BreakdownList({
+  title,
+  rows,
+  kind,
+  tone,
+}: {
+  title: string;
+  rows: { name: string; amount: number }[];
+  kind: "income" | "invest";
+  tone: "income" | "invest";
+}) {
+  const custom = useAppStore((s) => s.categories);
+  return (
+    <div>
+      <p className="mb-1 text-[13px] font-medium text-ink-3">{title}</p>
+      {rows.length === 0 ? (
+        <p className="py-2 text-sm text-ink-3">None yet.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {rows.map((r) => (
+            <li key={r.name} className="flex items-center justify-between py-2 text-sm">
+              <span className="flex items-center gap-2 text-ink">
+                <span aria-hidden="true">{lookupCategory(kind, r.name, custom).emoji}</span>
+                {r.name}
+              </span>
+              <Money value={r.amount} tone={tone} className="font-medium" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** How many unpaid payments "Due this month" shows before folding the rest. */
+const FIRST_DUE = 4;
+
+function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
+  const month = useAppStore((s) => s.month);
+  const bills = useAppStore((s) => s.bills);
+  const accounts = useAppStore((s) => s.accounts);
+  // With the month's entries, each row knows what's been paid toward it: a
+  // paid row shows what was actually paid (the EMI may have gone up since),
+  // and a part-spent plan like petrol shows only what's left.
+  const due = useMemo(
+    () => billsForMonth(bills, month.year, month.month, undefined, entries ?? []),
+    [bills, month, entries],
+  );
+  const [paying, setPaying] = useState<BillInMonth | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const pay = async (item: BillInMonth, accountId?: string) => {
+    const acc = accounts.find((a) => a.id === (accountId ?? item.bill.accountId));
+    if (!acc) return setPaying(item);
+    setBusyId(item.bill.id);
+    setError("");
+    try {
+      await markBillPaid(item.bill, acc, item.due, item.spent > 0 ? item.left : undefined);
+      setPaying(null);
+    } catch (e) {
+      console.error("Mark paid failed", e);
+      setError("Couldn't mark it paid. Try again.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const unpaidTotal = due.reduce((s, d) => s + d.left, 0);
+  const cash = accounts.reduce((s, a) => s + (a.balance ?? 0), 0);
+
+  // Keep the card short: the next few payments to make, the rest folded away.
+  // `due` lists unpaid first (overdue, then soonest), paid last.
+  const [showAll, setShowAll] = useState(false);
+  const [showPaid, setShowPaid] = useState(false);
+  const unpaid = due.filter((d) => !d.paid);
+  const paid = due.filter((d) => d.paid);
+  const folds = unpaid.length > FIRST_DUE + 1; // never fold away just one
+  const hidden = folds ? unpaid.slice(FIRST_DUE) : [];
+  const shown = showAll || !folds ? unpaid : unpaid.slice(0, FIRST_DUE);
+  const hiddenTotal = hidden.reduce((s, d) => s + d.left, 0);
+  const paidTotal = paid.reduce((s, d) => s + (d.spent || d.amount), 0);
+
+  const row = (item: BillInMonth) => (
+    <li key={item.bill.id} className="flex items-center gap-3 py-2.5">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] font-medium text-ink">{item.bill.name}</span>
+        <span className={cx("block text-[13px]", item.overdue ? "text-warning" : "text-ink-3")}>
+          {item.bill.frequency === "daily"
+            ? `${rupees(item.bill.amount)} every day${
+                item.paid ? " · Paid" : isAutoDaily(item.bill) ? ` · auto from ${item.bill.accountName || "its account"}` : " · log at month end"
+              }`
+            : item.paid ? "Paid" : item.overdue ? `Was due ${shortDate(item.due)}` : `Due ${ordinal(item.due.getDate())}`}
+          {item.bill.frequency !== "monthly" && item.bill.frequency !== "daily" && ` · ${item.bill.frequency}`}
+        </span>
+        {!item.paid && item.spent > 0 && (
+          <span className="block text-[13px] text-ink-3">
+            {exactRupees(item.spent)} of {rupees(item.amount)} {entryTypeForBill(item.bill) === "invest" ? "invested" : "spent"} ·{" "}
+            {exactRupees(item.left)} left
+          </span>
+        )}
+      </span>
+      <Money
+        value={item.paid ? item.spent || item.amount : item.left}
+        className={cx("shrink-0 text-sm font-semibold", item.paid && "text-ink-3")}
+      />
+      {item.paid ? (
+        <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-income-bg px-3 text-[13px] font-medium text-income">
+          <Check className="h-3.5 w-3.5" /> Paid
+        </span>
+      ) : isAutoDaily(item.bill) ? (
+        // Logged by itself each day (see useDailyPayments), so nothing to tap.
+        <span className="inline-flex h-8 shrink-0 items-center rounded-full bg-surface-2 px-3 text-[13px] font-medium text-ink-2">
+          Auto
+        </span>
+      ) : (
+        <Button size="sm" onClick={() => void pay(item)} loading={busyId === item.bill.id}>
+          Mark paid
+        </Button>
+      )}
+    </li>
+  );
+
+  return (
+    <Card>
+      <CardHeader
+        title="Due this month"
+        sub={due.length ? (unpaidTotal > 0 ? `${exactRupees(unpaidTotal)} still to pay` : "All paid") : undefined}
+        action={
+          <Link to="/settings#recurring" className="text-[13px] font-medium text-ink-2 hover:text-ink">
+            Manage
+          </Link>
+        }
+      />
+      {error && <p className="mb-2 text-[13px] text-danger">{error}</p>}
+      {due.length === 0 ? (
+        <EmptyState
+          icon={<CalendarClock className="h-5 w-5" />}
+          title="No recurring payments"
+          body="Add EMIs, SIPs, rent or insurance in Settings, or switch on Repeats monthly when you log one."
+        />
+      ) : (
+        <>
+          {shown.length > 0 && <ul className="divide-y divide-line">{shown.map(row)}</ul>}
+
+          {folds && (
+            <button
+              type="button"
+              aria-expanded={showAll}
+              onClick={() => setShowAll((v) => !v)}
+              className="mt-2 flex w-full items-center gap-3 rounded-2xl bg-surface-2 px-3.5 py-2.5 text-left text-[14px] font-semibold text-ink transition-colors hover:bg-surface-3"
+            >
+              <span className="flex-1">{showAll ? "Show less" : `${hidden.length} more to pay`}</span>
+              {!showAll && <Money value={hiddenTotal} exact className="shrink-0 text-ink-2" />}
+              <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showAll && "rotate-180")} />
+            </button>
+          )}
+
+          {paid.length > 0 && (
+            <div className={cx(shown.length > 0 && "mt-2 border-t border-line")}>
+              <button
+                type="button"
+                aria-expanded={showPaid}
+                onClick={() => setShowPaid((v) => !v)}
+                className="flex w-full items-center gap-3 py-3 text-left"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-income-bg text-income">
+                  <Check className="h-3.5 w-3.5" />
+                </span>
+                <span className="flex-1 text-[14px] font-semibold text-ink">{paid.length} paid</span>
+                <Money value={paidTotal} exact className="shrink-0 text-[14px] font-semibold text-ink-3" />
+                <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showPaid && "rotate-180")} />
+              </button>
+              {showPaid && <ul className="divide-y divide-line border-t border-line">{paid.map(row)}</ul>}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Like the "difference" line of a monthly budget sheet: money in the
+          accounts now, minus what's still to go out this month. */}
+      {isCurrentMonth(month) && due.length > 0 && (
+        <div className="mt-3 rounded-xl bg-surface-2 px-3 py-2.5 text-sm">
+          <div className="flex justify-between text-ink-2">
+            <span>In your accounts now</span>
+            <Money value={cash} exact />
+          </div>
+          <div className="flex justify-between text-ink-2">
+            <span>Still to pay this month</span>
+            <Money value={-unpaidTotal} exact sign="auto" />
+          </div>
+          <div className="mt-1.5 flex justify-between border-t border-line pt-1.5 font-semibold text-ink">
+            <span>Left after paying</span>
+            <Money value={cash - unpaidTotal} exact sign="auto" tone={cash - unpaidTotal < 0 ? "expense" : "neutral"} />
+          </div>
+        </div>
+      )}
+
+      <Sheet open={!!paying} onClose={() => setPaying(null)} title="Paid from which account?">
+        {paying && (
+          <>
+            <p className="mb-3 text-sm text-ink-2">
+              {paying.bill.name} · {rupees(paying.spent > 0 ? paying.left : paying.amount)}. It'll be remembered for next time.
+            </p>
+            <AccountPicker accounts={accounts} value="" onChange={(id) => void pay(paying, id)} />
+          </>
+        )}
+      </Sheet>
+    </Card>
+  );
+}

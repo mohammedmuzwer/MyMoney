@@ -1,0 +1,413 @@
+import { db, auth } from "./firebase";
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  onSnapshot,
+  orderBy,
+  query,
+  Timestamp,
+  updateDoc,
+  deleteField,
+  where,
+  runTransaction,
+  writeBatch,
+  type WriteBatch,
+} from "firebase/firestore";
+import type { Account, IncomeSource, Transaction, UpcomingBill } from "./types";
+import { billPaymentEntry, dailyCatchUp, entryTypeForBill } from "./bills";
+import { activeTopUp, topUpEntry, topUpsNeeded } from "./topUp";
+import {
+  txnDate,
+  balanceEffect,
+  diffEffects,
+  diffHoldingEffects,
+  holdingEffect,
+  monthBounds,
+  negateEffect,
+  type BalanceEffect,
+  type HoldingEffect,
+} from "./entries";
+
+export type { Account, Transaction, UpcomingBill };
+
+const uid = () => {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in");
+  return user.uid;
+};
+
+/** Firestore rejects `undefined` field values, so drop them. */
+export const withoutUndefined = <T extends object>(obj: T) =>
+  Object.fromEntries(
+    Object.entries(obj).filter(([, v]) => v !== undefined),
+  ) as Partial<T>;
+
+// ─── Accounts ─────────────────────────────────────
+
+export const addAccount = (data: Omit<Account, "id">) =>
+  addDoc(collection(db, "users", uid(), "accounts"), data);
+
+export const updateAccount = (id: string, data: Partial<Account>) =>
+  updateDoc(doc(db, "users", uid(), "accounts", id), data);
+
+export const deleteAccount = (id: string) =>
+  deleteDoc(doc(db, "users", uid(), "accounts", id));
+
+/** Make one account the primary (default) account. */
+export const setPrimaryAccount = async (id: string, all: Account[]) => {
+  const batch = writeBatch(db);
+  for (const a of all) {
+    batch.update(doc(db, "users", uid(), "accounts", a.id), {
+      isPrimary: a.id === id,
+    });
+  }
+  await batch.commit();
+};
+
+/** Make one account the one expenses come from first (null = none). */
+export const setSpendingAccount = async (id: string | null, all: Pick<Account, "id">[]) => {
+  const batch = writeBatch(db);
+  for (const a of all) {
+    batch.update(doc(db, "users", uid(), "accounts", a.id), { useForSpending: a.id === id });
+  }
+  await batch.commit();
+};
+
+// ─── Entries ──────────────────────────────────────
+
+export type EntryInput = Omit<Transaction, "id" | "createdAt">;
+
+/**
+ * Queue balance changes on a batch as atomic increments. Accounts that no
+ * longer exist are skipped (a batch update on a missing doc would fail the
+ * whole write).
+ */
+const queueBalanceEffect = async (
+  batch: WriteBatch,
+  userId: string,
+  effect: BalanceEffect,
+) => {
+  if (effect.wallet) {
+    const ref = doc(db, "users", userId, "wallet", "default");
+    if ((await getDoc(ref)).exists()) {
+      batch.update(ref, { balance: increment(effect.wallet) });
+    }
+  }
+  for (const [accountId, delta] of Object.entries(effect.accounts)) {
+    if (!delta) continue;
+    const ref = doc(db, "users", userId, "accounts", accountId);
+    if ((await getDoc(ref)).exists()) {
+      batch.update(ref, { balance: increment(delta) });
+    }
+  }
+};
+
+/**
+ * Queue changes to linked holdings: money paid into an investment adds to its
+ * value, and to its money put in when that's a recorded total. (When put-in is
+ * estimated from the SIP start date it already grows with time.) Holdings that
+ * no longer exist are skipped.
+ */
+const queueHoldingEffect = async (batch: WriteBatch, userId: string, effect: HoldingEffect) => {
+  for (const [investmentId, delta] of Object.entries(effect)) {
+    if (!delta) continue;
+    const ref = doc(db, "users", userId, "investments", investmentId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) continue;
+    const recordedPutIn = (snap.data().investedAmount ?? 0) > 0;
+    batch.update(ref, {
+      currentValue: increment(delta),
+      ...(recordedPutIn ? { investedAmount: increment(delta) } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+};
+
+/** Save an entry and move the money in the same write. */
+export const createEntry = async (data: EntryInput) => {
+  const userId = uid();
+  const effect = balanceEffect(data);
+  if (!effect) throw new Error(`Can't save "${data.type}" entries`);
+  const batch = writeBatch(db);
+  await queueBalanceEffect(batch, userId, effect);
+  await queueHoldingEffect(batch, userId, holdingEffect(data));
+  const ref = doc(collection(db, "users", userId, "transactions"));
+  batch.set(ref, { ...withoutUndefined(data), createdAt: Timestamp.now() });
+  await batch.commit();
+  return ref;
+};
+
+/**
+ * Replace an entry with edited values. Only the difference in balance effect
+ * is applied: moving a ₹500 expense from HDFC to Cash gives HDFC back ₹500
+ * and takes ₹500 from Cash.
+ */
+export const updateEntry = async (prev: Transaction, next: EntryInput) => {
+  const userId = uid();
+  const before = balanceEffect(prev);
+  const after = balanceEffect(next);
+  if (!before || !after) throw new Error("This entry can't be edited");
+  const batch = writeBatch(db);
+  await queueBalanceEffect(batch, userId, diffEffects(after, before));
+  await queueHoldingEffect(batch, userId, diffHoldingEffects(holdingEffect(next), holdingEffect(prev)));
+  batch.set(doc(db, "users", userId, "transactions", prev.id), {
+    ...withoutUndefined(next),
+    createdAt: prev.createdAt ?? Timestamp.now(),
+    updatedAt: new Date().toISOString(),
+  });
+  await batch.commit();
+};
+
+/** Delete an entry and reverse its effect on balances and holdings, in one write. */
+export const deleteEntry = async (txn: Transaction) => {
+  const userId = uid();
+  const effect = balanceEffect(txn);
+  const batch = writeBatch(db);
+  if (effect) await queueBalanceEffect(batch, userId, negateEffect(effect));
+  await queueHoldingEffect(batch, userId, diffHoldingEffects({}, holdingEffect(txn)));
+  // Deleting a Mark-paid payment makes that month's recurring payment due again.
+  if (txn.billId) {
+    const billRef = doc(db, "users", userId, "upcomingBills", txn.billId);
+    const bill = await getDoc(billRef);
+    const last = bill.exists() ? new Date(bill.data().lastPaidDate ?? "") : null;
+    const paid = txnDate(txn);
+    if (last && last.getFullYear() === paid.getFullYear() && last.getMonth() === paid.getMonth()) {
+      batch.update(billRef, { lastPaidDate: deleteField() });
+    }
+  }
+  batch.delete(doc(db, "users", userId, "transactions", txn.id));
+  await batch.commit();
+};
+
+/**
+ * Live list of the entries dated inside one calendar month (local time),
+ * newest first. Returns an unsubscribe function.
+ */
+export const subscribeMonthTransactions = (
+  year: number,
+  month: number,
+  cb: (t: Transaction[]) => void,
+) => {
+  const user = auth.currentUser;
+  if (!user) {
+    cb([]);
+    return () => {};
+  }
+  const { start, end } = monthBounds(year, month);
+  return onSnapshot(
+    query(
+      collection(db, "users", user.uid, "transactions"),
+      where("date", ">=", start.toISOString()),
+      where("date", "<", end.toISOString()),
+      orderBy("date", "desc"),
+    ),
+    (snap) =>
+      cb(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Transaction))),
+    (err) => {
+      console.error("Month entries subscription error:", err);
+      cb([]);
+    },
+  );
+};
+
+/**
+ * Live list of every entry dated from `since` on, newest first: the last few
+ * weeks, for a wallet's spending speed. Returns an unsubscribe function.
+ */
+export const subscribeEntriesSince = (since: Date, cb: (t: Transaction[]) => void) => {
+  const user = auth.currentUser;
+  if (!user) {
+    cb([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, "users", user.uid, "transactions"), where("date", ">=", since.toISOString()), orderBy("date", "desc")),
+    (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Transaction))),
+    (err) => {
+      console.error("Recent entries subscription error:", err);
+      cb([]);
+    },
+  );
+};
+
+/** Every entry logged against one recurring payment, e.g. a loan's EMI. */
+export const subscribeBillPayments = (billId: string, cb: (t: Transaction[]) => void) => {
+  const user = auth.currentUser;
+  if (!user) {
+    cb([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, "users", user.uid, "transactions"), where("billId", "==", billId)),
+    (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Transaction))),
+    (err) => {
+      console.error("Payments subscription error:", err);
+      cb([]);
+    },
+  );
+};
+
+// ─── Regular income (salary), for the forecast ─────
+
+export const addIncomeSource = (data: Omit<IncomeSource, "id">) =>
+  addDoc(collection(db, "users", uid(), "incomeSources"), withoutUndefined(data));
+
+export const updateIncomeSource = (id: string, data: Partial<IncomeSource>) =>
+  updateDoc(doc(db, "users", uid(), "incomeSources", id), withoutUndefined(data));
+
+export const deleteIncomeSource = (id: string) => deleteDoc(doc(db, "users", uid(), "incomeSources", id));
+
+// ─── Recurring payments (stored as "upcomingBills") ─────
+
+export const addUpcomingBill = (data: Omit<UpcomingBill, "id">) =>
+  addDoc(collection(db, "users", uid(), "upcomingBills"), withoutUndefined(data));
+
+export const updateUpcomingBill = (id: string, data: Partial<UpcomingBill>) =>
+  updateDoc(doc(db, "users", uid(), "upcomingBills", id), withoutUndefined(data));
+
+export const deleteUpcomingBill = (id: string) =>
+  deleteDoc(doc(db, "users", uid(), "upcomingBills", id));
+
+/**
+ * Keep the recurring payment linked to a loan, insurance policy or SIP in
+ * step with it: create it, update it, or remove it when `bill` is null.
+ */
+export const syncLinkedBill = async (
+  field: "linkedLoanId" | "linkedInsuranceId" | "linkedInvestmentId",
+  linkedId: string,
+  bill: (Omit<UpcomingBill, "id" | "createdAt" | "isActive" | "accountId" | "accountName" | "endDate"> & { endDate?: string | null }) | null,
+) => {
+  const userId = uid();
+  const existing = await getDocs(
+    query(collection(db, "users", userId, "upcomingBills"), where(field, "==", linkedId)),
+  );
+  if (!bill) {
+    await Promise.all(existing.docs.map((d) => deleteDoc(d.ref)));
+    return;
+  }
+  // A payment with no end any more drops its old one.
+  const { endDate, ...rest } = bill;
+  if (existing.empty) {
+    await addUpcomingBill({
+      ...rest,
+      ...(endDate ? { endDate } : {}),
+      accountId: "",
+      accountName: "",
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      [field]: linkedId,
+    });
+    return;
+  }
+  const [first, ...extra] = existing.docs;
+  await updateUpcomingBill(first.id, { ...rest, endDate: endDate ?? (deleteField() as unknown as string) });
+  await Promise.all(extra.map((d) => deleteDoc(d.ref)));
+};
+
+/**
+ * Record a recurring payment as paid: logs the entry (taking the money out of
+ * the account) and remembers the account for next time. `amount` pays only
+ * what's left of a part-spent plan.
+ */
+export const markBillPaid = async (b: UpcomingBill, account: Account, due: Date, amount?: number) => {
+  const entry = billPaymentEntry(b, account, due, new Date(), amount);
+  await createEntry(entry);
+  await updateUpcomingBill(b.id, {
+    lastPaidDate: entry.date,
+    accountId: account.id,
+    accountName: account.name,
+  });
+};
+
+/** The one entry a daily payment keeps per month. */
+const dailyEntryId = (billId: string, year: number, month: number) =>
+  `daily-${billId}-${year}-${String(month + 1).padStart(2, "0")}`;
+
+/**
+ * Bring daily payments (₹60 of gold every day) up to date: each month's entry
+ * is set to the days taken so far, and only the difference leaves the account
+ * and goes into the holding. A finished month is marked paid. Each month is a
+ * transaction, so two open devices never take the same day twice.
+ */
+export const syncDailyPayments = async (bills: UpcomingBill[], now = new Date()) => {
+  const userId = uid();
+  for (const b of bills) {
+    for (const p of dailyCatchUp(b, now)) {
+      await runTransaction(db, async (tx) => {
+        const billRef = doc(db, "users", userId, "upcomingBills", b.id);
+        const entryRef = doc(db, "users", userId, "transactions", dailyEntryId(b.id, p.year, p.month));
+        const accountRef = doc(db, "users", userId, "accounts", b.accountId);
+        const type = entryTypeForBill(b);
+        const holdingRef = type === "invest" && b.linkedInvestmentId ? doc(db, "users", userId, "investments", b.linkedInvestmentId) : null;
+        const billSnap = await tx.get(billRef);
+        const entrySnap = await tx.get(entryRef);
+        const accountSnap = await tx.get(accountRef);
+        const holdingSnap = holdingRef ? await tx.get(holdingRef) : null;
+        if (!billSnap.exists() || !accountSnap.exists()) return;
+        // Paid by hand, or finished on another device, since we looked.
+        const lastPaid = new Date(billSnap.data().lastPaidDate ?? "");
+        if (lastPaid.getFullYear() === p.year && lastPaid.getMonth() === p.month) return;
+
+        const had = entrySnap.exists() ? Number(entrySnap.data().amount ?? 0) : 0;
+        const delta = Math.round((p.amount - had) * 100) / 100;
+        if (delta !== 0) {
+          const account = { id: accountSnap.id, ...accountSnap.data() } as Account;
+          const entry = billPaymentEntry(b, account, new Date(p.year, p.month, daysInMonth(p.year, p.month)), now, p.amount);
+          tx.set(entryRef, {
+            ...withoutUndefined({ ...entry, note: p.note, date: p.date }),
+            createdAt: entrySnap.exists() ? entrySnap.data().createdAt ?? Timestamp.now() : Timestamp.now(),
+            updatedAt: now.toISOString(),
+          });
+          tx.update(accountRef, { balance: increment(-delta) });
+          if (holdingRef && holdingSnap?.exists()) {
+            const recordedPutIn = (holdingSnap.data().investedAmount ?? 0) > 0;
+            tx.update(holdingRef, {
+              currentValue: increment(delta),
+              ...(recordedPutIn ? { investedAmount: increment(delta) } : {}),
+              updatedAt: now.toISOString(),
+            });
+          }
+        }
+        if (p.complete) tx.update(billRef, { lastPaidDate: p.date });
+      });
+    }
+  }
+};
+
+const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
+
+/**
+ * Auto top-up: if the wallet is below its line, log the "Top up" transfer(s)
+ * from the rule's account and move the money. Re-reads the balance inside a
+ * transaction, so two open devices never top up twice for the same dip.
+ * Returns how many top-ups were logged.
+ */
+export const runAutoTopUp = async (walletId: string, now = new Date()) => {
+  const userId = uid();
+  return runTransaction(db, async (tx) => {
+    const walletRef = doc(db, "users", userId, "accounts", walletId);
+    const walletSnap = await tx.get(walletRef);
+    if (!walletSnap.exists()) return 0;
+    const wallet = { id: walletSnap.id, ...walletSnap.data() } as Account;
+    const rule = activeTopUp(wallet);
+    if (!rule) return 0;
+    const times = topUpsNeeded(wallet.balance ?? 0, rule);
+    if (!times) return 0;
+    const fromRef = doc(db, "users", userId, "accounts", rule.fromAccountId);
+    const fromSnap = await tx.get(fromRef);
+    if (!fromSnap.exists()) return 0;
+    const from = { id: fromSnap.id, ...fromSnap.data() } as Account;
+    for (let i = 0; i < times; i++) {
+      const entryRef = doc(collection(db, "users", userId, "transactions"));
+      tx.set(entryRef, { ...withoutUndefined(topUpEntry(wallet, from, rule.amount, now)), createdAt: Timestamp.now() });
+    }
+    tx.update(walletRef, { balance: increment(times * rule.amount) });
+    tx.update(fromRef, { balance: increment(-times * rule.amount) });
+    return times;
+  });
+};

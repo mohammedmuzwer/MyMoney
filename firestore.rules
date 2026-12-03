@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// My Money keeps everything under users/{uid}. Each signed-in person can read
+// and write only their own folder; nothing else in the database is reachable.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/{rest=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}

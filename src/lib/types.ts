@@ -1,0 +1,254 @@
+import type { Timestamp } from "firebase/firestore";
+
+export type AccountType = "bank" | "upi" | "wallet" | "cash" | "credit";
+
+export interface WealthWallet {
+  id: "default";
+  balance: number;
+  /** Monthly budget. */
+  setAmount: number;
+  /** Kept for backward compatibility — defaults to 30. */
+  budgetDays: number;
+  /** % of daily budget that auto-pockets to the vault. */
+  pocketSplitPct: number;
+  fundedFromAccountId?: string;
+  fundedFromAccountName?: string;
+  // Legacy fields retained for Firestore compat — ignored by the new UI.
+  autoRecharge?: boolean;
+  rechargeThreshold?: number;
+  rechargeFromAccountId?: string;
+  autoPocketEnabled?: boolean;
+  lastFundedAccountId?: string;
+  lastFundedAccountName?: string;
+  updatedAt?: string;
+}
+
+export interface Label {
+  id: string;
+  name: string;
+  /** Hex color chosen by the user. */
+  color: string;
+  createdAt: string;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  type: AccountType;
+  balance: number;
+  isPrimary: boolean;
+  /** New expenses start with this account picked (e.g. a PhonePe wallet). */
+  useForSpending?: boolean;
+  /** Refilled from another account when it runs low, like a PhonePe wallet's auto top-up. */
+  autoTopUp?: AutoTopUp | null;
+  /** Credit cards: the card's limit, like ₹5,000. What's owed is the (negative) balance. */
+  creditLimit?: number | null;
+  color: string;
+  createdAt: string;
+}
+
+/** "When it goes below ₹400, add ₹3,000 from SBI." */
+export interface AutoTopUp {
+  below: number;
+  amount: number;
+  fromAccountId: string;
+}
+
+export interface PocketVault {
+  balance: number;
+  goal: number;
+  totalPocketed: number;
+  todayPocketed: number;
+  lastResetDate: string;
+}
+
+export interface DailyRecord {
+  date: string;
+  effectiveBudget: number;
+  carryForward: number;
+  spent: number;
+  pocketed: number;
+  carryToNext: number;
+  wasOverspent: boolean;
+}
+
+export type TransactionType =
+  | "expense"
+  | "income"
+  | "transfer"
+  | "pocket"
+  | "release"
+  | "emi"
+  | "sip"
+  /** Money put into an investment (SIP, stocks, gold, FD…) from an account. */
+  | "invest"
+  | "recharge";
+
+export interface Transaction {
+  id: string;
+  type: TransactionType;
+  amount: number;
+  category: string;
+  categoryColor: string;
+  categoryEmoji: string;
+  source: "wallet" | "account";
+  accountId?: string;
+  accountName?: string;
+  toAccountId?: string;
+  toAccountName?: string;
+  note: string;
+  date: string;
+  expenseType: "fixed" | "variable";
+  isRecurring: boolean;
+  /** Array of label name strings (not IDs, for simplicity). */
+  labels?: string[];
+  /**
+   * For "invest" entries: the holding this money went into. Its value (and
+   * money put in) moves with the entry when it's added, edited or deleted.
+   */
+  investmentId?: string;
+  /** Set when the entry was made by marking a recurring payment paid. */
+  billId?: string;
+  createdAt: Timestamp;
+}
+
+export type UpcomingBillType =
+  | "bill"
+  | "emi"
+  | "subscription"
+  | "insurance"
+  | "sip";
+
+export interface UpcomingBill {
+  id: string;
+  name: string;
+  amount: number;
+  category: string;
+  categoryEmoji: string;
+  categoryColor: string;
+  accountId: string;
+  accountName: string;
+  /** day of month, 1-31 (use 31 for "last day") */
+  dueDay: number;
+  /** "daily": `amount` is taken every day (e.g. a daily gold SIP). */
+  frequency: "daily" | "monthly" | "quarterly" | "yearly";
+  type: UpcomingBillType;
+  isActive: boolean;
+  lastPaidDate?: string;
+  /** The last payment's date: nothing is due after its month (a 5-year premium term). */
+  endDate?: string;
+  /** Set when this bill mirrors a Wealth investment (e.g. a SIP). When the
+   * investment is deleted we cascade-delete the matching bill. */
+  linkedInvestmentId?: string;
+  /** Set when this bill mirrors a Wealth loan's EMI. When the loan is
+   * deleted we cascade-delete the matching bill. */
+  linkedLoanId?: string;
+  /** Set when this bill mirrors a Wealth insurance policy's premium. When the
+   * policy is deleted we cascade-delete the matching bill. */
+  linkedInsuranceId?: string;
+  createdAt: string;
+}
+
+export interface Goal {
+  id: string;
+  name: string;
+  emoji: string;
+  targetAmount: number;
+  currentAmount: number;
+  targetDate?: string;
+  createdAt: string;
+}
+
+export interface Loan {
+  id: string;
+  name: string;
+  type: "personal" | "home" | "vehicle";
+  lender: string;
+  totalAmount: number;
+  outstanding: number;
+  emiAmount: number;
+  dueDate: string;
+  interestRate?: number;
+  createdAt: string;
+  /** When it was last saved; EMIs logged after this count against `outstanding`. */
+  updatedAt?: string;
+}
+
+export interface Investment {
+  id: string;
+  name: string;
+  type: "mutual_fund" | "gold" | "silver" | "insurance_plan" | "stocks" | "fd" | "other";
+  subType?: string;
+  currentValue: number;
+  /** Total amount the user has put in — used for gain/loss calc. */
+  investedAmount?: number;
+  /** Monthly SIP contribution (preferred). */
+  sipAmount?: number;
+  /** Legacy alias for sipAmount — kept for backwards compatibility. */
+  monthlySipAmount?: number;
+  /** How often the SIP amount is invested. Missing means monthly. */
+  sipFrequency?: "monthly" | "daily";
+  /**
+   * Paid for this many years from the start date, like an insurance plan's
+   * premium paying term; it keeps its value (and grows) after. Missing: keeps going.
+   */
+  payYears?: number;
+  units?: number;
+  /** Mutual-fund scheme code from mfapi.in — used to fetch live NAV. */
+  schemeCode?: number;
+  symbol?: string;
+  exchange?: "NSE" | "BSE";
+  buyPrice?: number;
+  folioNumber?: string;
+  startDate: string;
+  createdAt: string;
+}
+
+export type IncomeFrequency = "monthly" | "weekly" | "fortnightly";
+
+export type IncomeSourceType =
+  | "primary"
+  | "side"
+  | "freelance"
+  | "rental"
+  | "other";
+
+export interface IncomeSource {
+  id: string;
+  name: string;
+  amount: number;
+  frequency: IncomeFrequency;
+  /** Day of month 1-31 (use 31 for "Last") — only meaningful when frequency = monthly. */
+  creditDay: number;
+  accountId: string;
+  accountName: string;
+  type: IncomeSourceType;
+  isPrimary: boolean;
+  createdAt: string;
+}
+
+/** Which entry kind a category belongs to. */
+export type CategoryKind = "expense" | "income" | "invest" | "bill";
+
+/** A category the user added on top of the built-in ones. */
+export interface CustomCategory {
+  id: string;
+  name: string;
+  emoji: string;
+  color: string;
+  kind: CategoryKind;
+  createdAt: string;
+}
+
+export interface Insurance {
+  id: string;
+  name: string;
+  type: "health" | "term";
+  provider: string;
+  coverAmount: number;
+  premium: number;
+  premiumFrequency: "monthly" | "quarterly" | "yearly";
+  renewalDate: string;
+  insuredMembers?: string;
+  createdAt: string;
+}

@@ -1,0 +1,231 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * My Money design tokens. Every colour in the app comes from here, through
+ * the Tailwind theme (tailwind.config.js), so the look changes in one place.
+ *
+ * Two themes that follow the phone or laptop's light/dark setting:
+ *   light = ivory and emerald  (warm paper, deep emerald, a touch of gold)
+ *   dark  = midnight and gold  (near-black, charcoal cards, gold highlights)
+ *
+ *  income  = money in   (green)
+ *  expense = money out  (terracotta)
+ *  invest  = invested   (sapphire)
+ *  hero    = the big card at the top of This month and Wealth
+ */
+:root {
+  --bg: #f6f2ea;
+  --surface: #fffdf8;
+  --surface-2: #f2ede3;
+  --surface-3: #e7e0d2;
+  --border: #e9e2d4;
+  --border-strong: #d5ccba;
+
+  --text: #1a1e1b;
+  --text-2: #55574f;
+  --text-3: #7b786d;
+
+  --primary: #0f3d30;
+  --primary-hover: #0a2f24;
+  --on-primary: #f7f3ea;
+  /* Links, the selected tab, small highlights. */
+  --accent: #0f5a43;
+  --accent-bg: #e3eee8;
+
+  --income: #1d7a4b;
+  --income-bg: #e5f0e7;
+  --expense: #b0502a;
+  --expense-bg: #f6e8df;
+  --invest: #315d8b;
+  --invest-bg: #e5ecf3;
+  --warning: #9f5a0c;
+  --warning-bg: #f7ead3;
+  --danger: #a5312f;
+  --danger-bg: #f6e3e0;
+
+  --hero-bg: linear-gradient(140deg, #134a3a 0%, #0f3d30 55%, #0b3227 100%);
+  --hero-border: transparent;
+  --on-hero: #f5f1e7;
+  --on-hero-2: #a8c3b7;
+  --hero-2: rgba(255, 255, 255, 0.07);
+  --hero-track: rgba(255, 255, 255, 0.14);
+  --hero-gold: #e2c98f;
+  --hero-spent: #eea383;
+  --hero-invest: #a9c6ea;
+
+  /* Chart marks for money in / out (forecast). A pair colour-blind readers can
+     still tell apart; always shown with a +/− amount and a label too. */
+  --flow-in: #118a6c;
+  --flow-out: #c25628;
+
+  --focus: #0f5a43;
+  --focus-ring: rgba(15, 90, 67, 0.16);
+  --overlay: rgba(26, 24, 18, 0.42);
+  --nav-bg: rgba(255, 253, 248, 0.86);
+  --shadow-card: 0 1px 2px rgba(60, 48, 24, 0.04), 0 6px 20px -8px rgba(60, 48, 24, 0.1);
+  --shadow-hero: 0 18px 40px -18px rgba(11, 50, 39, 0.55);
+  --shadow-sheet: 0 -12px 40px rgba(40, 32, 16, 0.14);
+  --shadow-dialog: 0 28px 70px rgba(40, 32, 16, 0.22);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0d12;
+    --surface: #14171f;
+    --surface-2: #1b1f28;
+    --surface-3: #262a35;
+    --border: #232733;
+    --border-strong: #343a48;
+
+    --text: #f3eee4;
+    --text-2: #bdb6a8;
+    --text-3: #8f897d;
+
+    --primary: #d6b676;
+    --primary-hover: #e2c58a;
+    --on-primary: #16130b;
+    --accent: #d9ba7b;
+    --accent-bg: #2a2416;
+
+    --income: #7fd0a6;
+    --income-bg: #142720;
+    --expense: #ef9b7d;
+    --expense-bg: #2c1b16;
+    --invest: #95b5e6;
+    --invest-bg: #162031;
+    --warning: #e7b763;
+    --warning-bg: #2a2213;
+    --danger: #f08b85;
+    --danger-bg: #2e1716;
+
+    --hero-bg: linear-gradient(140deg, #1c202b 0%, #15181f 60%, #111319 100%);
+    --hero-border: #2d3140;
+    --on-hero: #f3eee4;
+    --on-hero-2: #9f988b;
+    --hero-2: rgba(255, 255, 255, 0.045);
+    --hero-track: rgba(255, 255, 255, 0.09);
+    --hero-gold: #d6b676;
+    --hero-spent: #ef9b7d;
+    --hero-invest: #95b5e6;
+
+    --flow-in: #3aa893;
+    --flow-out: #dc7c4e;
+
+    --focus: #d6b676;
+    --focus-ring: rgba(214, 182, 118, 0.2);
+    --overlay: rgba(0, 0, 0, 0.6);
+    --nav-bg: rgba(14, 16, 22, 0.86);
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+    --shadow-hero: 0 20px 44px -20px rgba(0, 0, 0, 0.8);
+    --shadow-sheet: 0 -12px 40px rgba(0, 0, 0, 0.5);
+    --shadow-dialog: 0 28px 70px rgba(0, 0, 0, 0.6);
+
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Manrope', system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  input[type='date']::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.6;
+  }
+}
+
+@layer utilities {
+  /* Numbers line up in columns. */
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  /* Big money figures and titles: the serif, with lining numbers. */
+  .figure {
+    font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+    font-variant-numeric: lining-nums tabular-nums;
+    font-optical-sizing: auto;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+  }
+  /* The big card at the top of This month and Wealth. */
+  .hero {
+    background: var(--hero-bg);
+    color: var(--on-hero);
+    border: 1px solid var(--hero-border);
+    box-shadow: var(--shadow-hero);
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.animate-sheet {
+  animation: sheet-up 180ms ease-out;
+}
+.animate-fade {
+  animation: fade-in 150ms ease-out;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet,
+  .animate-fade {
+    animation: none;
+  }
+}

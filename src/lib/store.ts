@@ -1,0 +1,129 @@
+import { create } from "zustand";
+import type {
+  Account,
+  CustomCategory,
+  Goal,
+  IncomeSource,
+  Insurance,
+  Investment,
+  Label,
+  Loan,
+  Transaction,
+  UpcomingBill,
+} from "./types";
+
+export type EntryMode = "expense" | "income" | "invest" | "emi" | "transfer";
+
+/** Values to start a new entry with, e.g. "Log your salary". */
+export type EntryPreset = {
+  mode?: EntryMode;
+  category?: string;
+  amount?: number;
+  accountId?: string;
+  /** For a transfer: the account the money goes into. */
+  toAccountId?: string;
+  note?: string;
+  /** YYYY-MM-DD */
+  date?: string;
+};
+
+export type SessionUser = {
+  uid: string;
+  name: string | null;
+  email: string | null;
+  isAnonymous: boolean;
+};
+
+type Collections = {
+  accounts: Account[];
+  investments: Investment[];
+  loans: Loan[];
+  insurance: Insurance[];
+  goals: Goal[];
+  bills: UpcomingBill[];
+  /** Regular income (salary), used by the Next months forecast. */
+  incomes: IncomeSource[];
+  labels: Label[];
+  categories: CustomCategory[];
+};
+
+interface AppState extends Collections {
+  user: SessionUser | null;
+  /** True once the first snapshot of the user's accounts has arrived. */
+  loaded: boolean;
+  /** The month shown on This month and Entries. */
+  month: { year: number; month: number };
+  entryForm: { open: boolean; edit: Transaction | null; preset: EntryPreset | null };
+
+  setUser: (u: SessionUser | null) => void;
+  setCollection: <K extends keyof Collections>(key: K, value: Collections[K]) => void;
+  setLoaded: (v: boolean) => void;
+  shiftMonth: (step: number) => void;
+  goToCurrentMonth: () => void;
+  openEntry: (preset?: EntryPreset) => void;
+  editEntry: (t: Transaction) => void;
+  closeEntry: () => void;
+  reset: () => void;
+}
+
+const thisMonth = () => {
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() };
+};
+
+const emptyCollections: Collections = {
+  accounts: [],
+  investments: [],
+  loans: [],
+  insurance: [],
+  goals: [],
+  bills: [],
+  incomes: [],
+  labels: [],
+  categories: [],
+};
+
+export const useAppStore = create<AppState>((set) => ({
+  ...emptyCollections,
+  user: null,
+  loaded: false,
+  month: thisMonth(),
+  entryForm: { open: false, edit: null, preset: null },
+
+  setUser: (user) => set({ user }),
+  setCollection: (key, value) => set({ [key]: value } as Partial<AppState>),
+  setLoaded: (loaded) => set({ loaded }),
+  shiftMonth: (step) =>
+    set(({ month }) => {
+      const d = new Date(month.year, month.month + step, 1);
+      const now = thisMonth();
+      // Never move past the current month.
+      if (d.getFullYear() * 12 + d.getMonth() > now.year * 12 + now.month) return {};
+      return { month: { year: d.getFullYear(), month: d.getMonth() } };
+    }),
+  goToCurrentMonth: () => set({ month: thisMonth() }),
+  openEntry: (preset) => set({ entryForm: { open: true, edit: null, preset: preset ?? null } }),
+  editEntry: (t) => set({ entryForm: { open: true, edit: t, preset: null } }),
+  closeEntry: () => set({ entryForm: { open: false, edit: null, preset: null } }),
+  reset: () =>
+    set({
+      ...emptyCollections,
+      loaded: false,
+      month: thisMonth(),
+      entryForm: { open: false, edit: null, preset: null },
+    }),
+}));
+
+/** True when the shown month is the current calendar month. */
+export const isCurrentMonth = (m: { year: number; month: number }) => {
+  const now = new Date();
+  return m.year === now.getFullYear() && m.month === now.getMonth();
+};
+
+/** The primary account, or the first one. */
+export const defaultAccount = (accounts: Account[]) =>
+  accounts.find((a) => a.isPrimary) ?? accounts[0] ?? null;
+
+/** Where everyday expenses come from first (e.g. a PhonePe wallet); else the main account. */
+export const spendingAccount = (accounts: Account[]) =>
+  accounts.find((a) => a.useForSpending) ?? defaultAccount(accounts);

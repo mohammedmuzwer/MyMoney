@@ -55,6 +55,13 @@
   --hero-spent: #eea383;
   --hero-invest: #a9c6ea;
 
+  /* The MM logo: gold on an emerald tile (index.html's opening animation matches). */
+  --brand-tile-a: #17543f;
+  --brand-tile-b: #0b3227;
+  --brand-gold-a: #f0dcaa;
+  --brand-gold-b: #d2b06c;
+  --brand-edge: transparent;
+
   /* Chart marks for money in / out (forecast). A pair colour-blind readers can
      still tell apart; always shown with a +/− amount and a label too. */
   --flow-in: #118a6c;
@@ -111,6 +118,13 @@
     --hero-gold: #d6b676;
     --hero-spent: #ef9b7d;
     --hero-invest: #95b5e6;
+
+    /* Gold on a midnight tile. */
+    --brand-tile-a: #252a39;
+    --brand-tile-b: #111319;
+    --brand-gold-a: #ecd39f;
+    --brand-gold-b: #c49f5c;
+    --brand-edge: rgba(214, 182, 118, 0.28);
 
     --flow-in: #3aa893;
     --flow-out: #dc7c4e;

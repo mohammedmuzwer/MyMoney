@@ -1,7 +1,10 @@
+import { useId } from "react";
+
 /**
- * The My Money logo: two nested M's, green on a navy tile. The same shapes
- * are drawn in index.html (the opening animation) and public/favicon.svg, so
- * keep all three in step if the logo changes.
+ * The My Money logo: two nested M's in gold, on an emerald tile in light
+ * mode and a midnight one in dark mode (the --brand-* colours in index.css).
+ * The same shapes are drawn in index.html (the opening animation) and
+ * public/favicon.svg, so keep all three in step if the logo changes.
  *
  * Coordinates are centred on the mark; the tile is 229 units square.
  */
@@ -12,10 +15,30 @@ export const MM_INNER =
 
 /** The logo tile. Size it with className (it's square). */
 export function BrandMark({ className }: { className?: string }) {
+  const id = useId().replace(/:/g, "");
   return (
     <svg viewBox="-114.5 -114.5 229 229" className={className} aria-hidden="true">
-      <rect x="-114.5" y="-114.5" width="229" height="229" rx="65" fill="#010228" />
-      <g fill="#1cfb53">
+      <defs>
+        <linearGradient id={`${id}-tile`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" style={{ stopColor: "var(--brand-tile-a)" }} />
+          <stop offset="0.7" style={{ stopColor: "var(--brand-tile-b)" }} />
+        </linearGradient>
+        <linearGradient id={`${id}-gold`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" style={{ stopColor: "var(--brand-gold-a)" }} />
+          <stop offset="1" style={{ stopColor: "var(--brand-gold-b)" }} />
+        </linearGradient>
+      </defs>
+      <rect
+        x="-114"
+        y="-114"
+        width="228"
+        height="228"
+        rx="64.5"
+        fill={`url(#${id}-tile)`}
+        style={{ stroke: "var(--brand-edge)" }}
+        strokeWidth="3"
+      />
+      <g fill={`url(#${id}-gold)`}>
         <path d={MM_OUTER} />
         <path d={MM_INNER} />
       </g>

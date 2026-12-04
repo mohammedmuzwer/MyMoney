@@ -19,19 +19,22 @@
       fills, the inner M rises up into place, and a ring orbits while the app
       loads. It's here, not in the app's code, so it shows the moment the page
       opens; the app fades it out once your data is ready, and brings it back
-      after you sign in (src/lib/splash.ts). The MM shapes are the same as in
-      src/components/BrandMark.tsx and public/favicon.svg.
+      after you sign in (src/lib/splash.ts). The MM shapes and colours are the
+      same as in src/components/BrandMark.tsx (--brand-* in src/index.css) and
+      public/favicon.svg.
     -->
     <style>
       .mm-splash {
         --mm-bg: #f6f2ea;
-        --mm-navy-a: #12145a;
-        --mm-navy-b: #010228;
-        --mm-green: #1cfb53;
-        --mm-ring: #13b744;
-        --mm-track: rgba(1, 2, 40, 0.08);
-        --mm-glow: rgba(19, 183, 68, 0.22);
-        --mm-shadow: rgba(1, 2, 40, 0.42);
+        /* Light: gold MM on an emerald tile (like the card at the top of the app). */
+        --mm-tile-a: #17543f;
+        --mm-tile-b: #0b3227;
+        --mm-gold-a: #f0dcaa;
+        --mm-gold-b: #d2b06c;
+        --mm-ring: #0f5a43;
+        --mm-track: rgba(15, 90, 67, 0.1);
+        --mm-glow: rgba(15, 90, 67, 0.24);
+        --mm-shadow: rgba(11, 50, 39, 0.45);
         --mm-edge: transparent;
         position: fixed;
         inset: 0;
@@ -46,12 +49,17 @@
       }
       @media (prefers-color-scheme: dark) {
         .mm-splash {
+          /* Dark: gold MM on a midnight tile. */
           --mm-bg: #0b0d12;
-          --mm-ring: #1cfb53;
-          --mm-track: rgba(28, 251, 83, 0.12);
-          --mm-glow: rgba(28, 251, 83, 0.26);
-          --mm-shadow: rgba(28, 251, 83, 0.3);
-          --mm-edge: rgba(28, 251, 83, 0.16);
+          --mm-tile-a: #252a39;
+          --mm-tile-b: #111319;
+          --mm-gold-a: #ecd39f;
+          --mm-gold-b: #c49f5c;
+          --mm-ring: #d9ba7b;
+          --mm-track: rgba(214, 182, 118, 0.12);
+          --mm-glow: rgba(214, 182, 118, 0.22);
+          --mm-shadow: rgba(0, 0, 0, 0.55);
+          --mm-edge: rgba(214, 182, 118, 0.2);
         }
       }
       .mm-splash__mark {
@@ -94,7 +102,7 @@
         height: 80px;
         overflow: hidden;
         border-radius: 23px;
-        background: linear-gradient(145deg, var(--mm-navy-a), var(--mm-navy-b) 70%);
+        background: linear-gradient(145deg, var(--mm-tile-a), var(--mm-tile-b) 70%);
         box-shadow: inset 0 0 0 1px var(--mm-edge), 0 18px 34px -14px var(--mm-shadow), 0 2px 6px rgba(0, 0, 0, 0.1);
         animation: mm-pop 0.46s cubic-bezier(0.2, 0.9, 0.25, 1.15) both, mm-breathe 2.6s ease-in-out 1.1s infinite;
       }
@@ -105,9 +113,9 @@
         height: 100%;
       }
       .mm-splash__mm .mm-o {
-        fill: var(--mm-green);
+        fill: url(#mm-gold);
         fill-opacity: 0;
-        stroke: var(--mm-green);
+        stroke: url(#mm-gold);
         stroke-width: 4;
         stroke-linejoin: round;
         stroke-dasharray: 1;
@@ -115,13 +123,19 @@
         animation: mm-trace 0.6s cubic-bezier(0.55, 0, 0.3, 1) 0.14s forwards, mm-fill 0.28s ease-out 0.6s forwards;
       }
       .mm-splash__mm .mm-i {
-        fill: var(--mm-green);
+        fill: url(#mm-gold);
         animation: mm-grow 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.25) 0.52s both;
+      }
+      .mm-splash__mm .mm-gold-a {
+        stop-color: var(--mm-gold-a);
+      }
+      .mm-splash__mm .mm-gold-b {
+        stop-color: var(--mm-gold-b);
       }
       .mm-splash__shine {
         position: absolute;
         inset: -30%;
-        background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.16) 50%, transparent 60%);
+        background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.2) 50%, transparent 60%);
         transform: translateX(-120%);
         animation: mm-shine 2.6s ease-in-out 1.1s infinite;
       }
@@ -185,7 +199,13 @@
           stroke-width: 0;
         }
         .mm-splash__ring,
-        .mm-splash__shine {
+        .mm-splash__mm .mm-gold-a {
+        stop-color: var(--mm-gold-a);
+      }
+      .mm-splash__mm .mm-gold-b {
+        stop-color: var(--mm-gold-b);
+      }
+      .mm-splash__shine {
           display: none;
         }
         .mm-splash .mm-splash__glow {
@@ -205,6 +225,12 @@
         </svg>
         <span class="mm-splash__tile">
           <svg class="mm-splash__mm" viewBox="-114.5 -114.5 229 229" aria-hidden="true">
+            <defs>
+              <linearGradient id="mm-gold" x1="0" y1="0" x2="1" y2="1">
+                <stop class="mm-gold-a" offset="0" />
+                <stop class="mm-gold-b" offset="1" />
+              </linearGradient>
+            </defs>
             <path class="mm-o" pathLength="1" d="M-60.05 -64.47A3 3 0 0 1 -57.05 -64.29L0 -26.5L57.05 -64.29A3 3 0 0 1 60.05 -64.47L71.47 -58.76A10 10 0 0 1 77 -49.82L77 24.62A10 10 0 0 1 72.5 32.96L54.25 45L54.25 -34L1.11 1.27A2 2 0 0 1 -1.11 1.27L-54.25 -34L-54.25 45L-72.5 32.96A10 10 0 0 1 -77 24.62L-77 -49.82A10 10 0 0 1 -71.47 -58.76Z" />
             <path class="mm-i" d="M-44.5 -4.53A4 4 0 0 1 -38.17 -7.78L0 19.5L38.17 -7.78A4 4 0 0 1 44.5 -4.53L44.5 51.48A1 1 0 0 1 44.07 52.3L25.5 65.25L25.5 26.25L0.29 44.05A0.5 0.5 0 0 1 -0.29 44.05L-25.5 26.25L-25.5 65.25L-44.07 52.3A1 1 0 0 1 -44.5 51.48Z" />
           </svg>

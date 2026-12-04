@@ -25,6 +25,8 @@ export type SmsPayment = {
   date?: string;
   /** Cash taken out at an ATM. */
   atm?: boolean;
+  /** What the message says is left in the account afterwards ("Remaining balance: Rs. 834.19"). */
+  balance?: number;
 };
 
 export type SmsRead =
@@ -71,6 +73,9 @@ const AMOUNTS = new RegExp(
 );
 /** Amounts right after these are a balance or a limit, not the payment. */
 const NOT_PAYMENT = /(bal|balance|limit|avl|available|outstanding|due|min)\W*\w*\W*$/i;
+
+/** "Remaining balance: Rs. 834.19", "Avl Bal INR 1,234.50". Needs the currency, so a phone number isn't read as one. */
+const BALANCE = new RegExp(String.raw`\bbal(?:ance)?\b\W{0,4}(?:is\W+)?(?:rs\.?|inr|₹)\s*${MONEY}`, "i");
 
 const OUT_WORDS = /\b(debited|debit|spent|withdrawn|paid|sent|purchased?|charged|deducted|transferred|txn of|transaction of)\b/i;
 const IN_WORDS = /\b(credited|credit(?!\s*card)|received|deposited|refund(?:ed)?|cashback|reversed|reversal)\b/i;
@@ -164,8 +169,28 @@ export function readBankSms(text: string, accounts: Account[], sender = "", now 
       payee: other ? undefined : found?.payee,
       date: readDate(msg, now),
       atm: direction === "out" && /\batm\b|cash withdrawal|withdrawn/i.test(msg),
+      balance: readBalance(msg),
     },
   };
+}
+
+function readBalance(text: string): number | undefined {
+  const m = text.match(BALANCE);
+  const value = m ? Number(m[1].replace(/,/g, "")) : NaN;
+  return Number.isFinite(value) ? Math.round(value * 100) / 100 : undefined;
+}
+
+/**
+ * Does the app's balance agree with the one in the message, once this entry
+ * is saved (or as it is, when the entry is already in)? A sentence either way.
+ */
+function balanceCheck(account: Account | undefined, p: SmsPayment, alreadyIn: boolean): string {
+  if (!account || account.type === "credit" || p.balance === undefined) return "";
+  const after = Math.round((account.balance + (alreadyIn ? 0 : p.direction === "out" ? -p.amount : p.amount)) * 100) / 100;
+  const shows = alreadyIn ? `${account.name} already shows` : `after saving, ${account.name} shows`;
+  if (sameMoney(after, p.balance)) return `${shows.charAt(0).toUpperCase()}${shows.slice(1)} ${exactRupees(after)}, the same as the message.`;
+  const gap = exactRupees(Math.abs(after - p.balance));
+  return `The message says ${exactRupees(p.balance)} is left, but ${shows} ${exactRupees(after)} (${gap} ${after > p.balance ? "more" : "less"}). An entry may be missing or counted twice.`;
 }
 
 /** A first guess at the category from who was paid. You can change it in the form. */
@@ -241,6 +266,7 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
   const sms = params.get("sms");
   let preset: EntryPreset;
   let from: string;
+  let check: ((alreadyIn: boolean) => string) | null = null;
 
   if (sms) {
     const read = readBankSms(sms, accounts, params.get("from") ?? "", ctx.now);
@@ -258,6 +284,7 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
     const other = accounts.find((a) => a.id === p.otherAccountId);
     const cash = accounts.find((a) => a.type === "cash");
     from = account?.name ?? "";
+    check = (alreadyIn) => balanceCheck(account, p, alreadyIn);
     const base = { amount: p.amount, date: p.date };
     if (p.direction === "out" && other) {
       // From your account into another of yours: a wallet top-up, paying the card bill.
@@ -294,8 +321,13 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
 
   const clean = Object.fromEntries(Object.entries(preset).filter(([, v]) => v !== undefined && v !== "")) as EntryPreset;
   const twin = alreadyCounted(clean, ctx);
-  const text = twin
-    ? `${twin} Save only if this is a separate payment.`
-    : `Filled in from your ${from ? `${from} ` : ""}message. Check it, pick the category and save.`;
+  const text = [
+    twin
+      ? `${twin} Save only if this is a separate payment.`
+      : `Filled in from your ${from ? `${from} ` : ""}message. Check it, pick the category and save.`,
+    check?.(!!twin) ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return { ...clean, notice: { tone: twin ? "warn" : "info", text } };
 }

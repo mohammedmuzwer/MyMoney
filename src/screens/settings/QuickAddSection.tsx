@@ -78,10 +78,14 @@ export function QuickAddSection() {
           <li>
             Make two more the same way with <Word>spent</Word> (card payments) and <Word>credited</Word> (money in).
           </li>
+          <li>
+            Pay from a PhonePe wallet? Its messages say “paid”, so make one more with <Word>PhonePe wallet</Word>.
+          </li>
         </ol>
         <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
           Payments the app already counts by itself (daily gold, Jio, wallet top-ups) or that you've already added are
-          flagged in the form, so nothing gets counted twice.
+          flagged in the form, so nothing gets counted twice. When the message gives the balance left, the form says
+          whether the app's balance matches it.
         </p>
       </details>
     </Card>

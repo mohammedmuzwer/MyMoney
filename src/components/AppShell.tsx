@@ -5,6 +5,7 @@ import { useAutoTopUps, useDailyPayments } from "../lib/hooks";
 import { Button } from "./ui";
 import { cx } from "./styles";
 import EntryForm from "./EntryForm";
+import { BrandMark } from "./BrandMark";
 
 const NAV = [
   { to: "/", label: "This month", short: "Month", icon: CalendarDays },
@@ -16,10 +17,8 @@ const NAV = [
 export function Logo() {
   return (
     <div className="flex items-center gap-2.5">
-      <span className="figure flex h-9 w-9 items-center justify-center rounded-[12px] bg-primary text-[19px] text-on-primary shadow-card" aria-hidden="true">
-        ₹
-      </span>
-      <span className="figure text-[21px] leading-none text-ink">My Money</span>
+      <BrandMark className="h-9 w-9 shrink-0 rounded-[10px] shadow-card" />
+      <span className="text-[20px] font-extrabold leading-none tracking-[-0.02em] text-ink">My Money</span>
     </div>
   );
 }

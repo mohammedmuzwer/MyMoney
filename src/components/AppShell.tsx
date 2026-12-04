@@ -7,6 +7,7 @@ import { useTheme } from "../lib/theme";
 import { cx } from "./styles";
 import EntryForm from "./EntryForm";
 import { BrandMark } from "./BrandMark";
+import { PullToRefresh } from "./PullToRefresh";
 
 const NAV = [
   { to: "/", label: "This month", short: "Month", icon: CalendarDays },
@@ -129,6 +130,7 @@ export default function AppShell() {
       </nav>
 
       <EntryForm />
+      <PullToRefresh />
     </div>
   );
 }

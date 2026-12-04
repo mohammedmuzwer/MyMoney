@@ -17,6 +17,7 @@ import { BillForm } from "./settings/BillForm";
 import { IncomeForm } from "./settings/IncomeForm";
 import { BackupSection } from "./settings/BackupSection";
 import { QuickAddSection } from "./settings/QuickAddSection";
+import { LockSection } from "./settings/LockSection";
 import { Button, Card, CardHeader, Chip, ColorPicker, EmptyState, ErrorNote, Field, FormFooter, Money, PageHeader, Segmented, Sheet, TextInput } from "../components/ui";
 import { cx } from "../components/styles";
 
@@ -39,6 +40,7 @@ export default function SettingsScreen() {
         </div>
         <div className="flex flex-col gap-4">
           <AppearanceSection />
+          <LockSection />
           <QuickAddSection />
           <CategoriesSection />
           <LabelsSection />

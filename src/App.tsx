@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import {
@@ -13,6 +13,7 @@ import { useAppStore } from "./lib/store";
 import { startSync } from "./lib/sync";
 import { migrateWalletAndVault } from "./lib/migrate";
 import { hideSplash, showSplash } from "./lib/splash";
+import { markSeen, shouldLock, useLockSettings } from "./lib/appLock";
 import AppShell from "./components/AppShell";
 import WelcomeScreen from "./screens/WelcomeScreen";
 import MonthScreen from "./screens/MonthScreen";
@@ -20,6 +21,7 @@ import EntriesScreen from "./screens/EntriesScreen";
 import WealthScreen from "./screens/WealthScreen";
 import SettingsScreen from "./screens/SettingsScreen";
 import QuickAdd from "./screens/QuickAdd";
+import LockScreen from "./screens/LockScreen";
 
 type Status = "loading" | "signed-out" | "ready";
 
@@ -32,6 +34,31 @@ export default function App() {
   const uid = useAppStore((s) => s.user?.uid ?? null);
   // The login whose data took too long, so the splash stopped waiting for it.
   const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
+
+  // Face ID lock (Settings): on opening the app, and on coming back after
+  // being away longer than chosen. A reload or a quick look at Messages doesn't ask.
+  const lock = useLockSettings();
+  const [locked, setLocked] = useState(() => shouldLock());
+  const lockedRef = useRef(locked);
+  useEffect(() => {
+    lockedRef.current = locked;
+  }, [locked]);
+  useEffect(() => {
+    if (!lock) return;
+    const away = () => {
+      if (!lockedRef.current) markSeen();
+    };
+    const back = () => {
+      if (document.visibilityState === "hidden") away();
+      else if (shouldLock()) setLocked(true);
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("pagehide", away);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("pagehide", away);
+    };
+  }, [lock]);
 
   // Sign-in state drives everything: on sign-in, keep the store in step with
   // Firestore, and move any old wallet/vault data into accounts (once).
@@ -100,6 +127,8 @@ export default function App() {
 
   if (status === "loading") return null;
   if (status === "signed-out") return <WelcomeScreen />;
+  // Your data keeps loading behind the lock, so it's there the moment you unlock.
+  if (locked && lock) return <LockScreen onUnlocked={() => setLocked(false)} />;
 
   return (
     <BrowserRouter basename={import.meta.env.BASE_URL}>

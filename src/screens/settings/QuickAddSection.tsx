@@ -79,7 +79,8 @@ export function QuickAddSection() {
             Make two more the same way with <Word>spent</Word> (card payments) and <Word>credited</Word> (money in).
           </li>
           <li>
-            Pay from a PhonePe wallet? Its messages say “paid”, so make one more with <Word>PhonePe wallet</Word>.
+            Pay from a PhonePe wallet? Its messages say “paid”, so make one more with <Word>via PhonePe wallet</Word>.
+            Top-ups don't need one: the app logs its auto top-up itself.
           </li>
         </ol>
         <p className="mt-3 text-[13px] leading-relaxed text-ink-3">

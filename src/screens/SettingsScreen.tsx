@@ -17,7 +17,7 @@ import { BillForm } from "./settings/BillForm";
 import { IncomeForm } from "./settings/IncomeForm";
 import { BackupSection } from "./settings/BackupSection";
 import { QuickAddSection } from "./settings/QuickAddSection";
-import { Button, Card, CardHeader, ColorPicker, EmptyState, ErrorNote, Field, FormFooter, Money, PageHeader, Segmented, Sheet, TextInput } from "../components/ui";
+import { Button, Card, CardHeader, Chip, ColorPicker, EmptyState, ErrorNote, Field, FormFooter, Money, PageHeader, Segmented, Sheet, TextInput } from "../components/ui";
 import { cx } from "../components/styles";
 
 export default function SettingsScreen() {
@@ -217,43 +217,91 @@ const howOften = (b: UpcomingBill) => {
   return `${b.frequency === "monthly" ? "Monthly" : b.frequency === "quarterly" ? "Quarterly" : "Yearly"} on the ${ordinal(b.dueDay)}`;
 };
 
+/** The groups the list switches between: the Type picked in the payment's form. */
+type BillGroup = "bill" | "emi" | "sip" | "insurance";
+const BILL_GROUPS: { value: BillGroup; label: string }[] = [
+  { value: "bill", label: "Bills" },
+  { value: "emi", label: "EMIs" },
+  { value: "sip", label: "SIPs" },
+  { value: "insurance", label: "Insurance" },
+];
+const groupOf = (b: UpcomingBill): BillGroup =>
+  b.type === "emi" || b.type === "sip" || b.type === "insurance" ? b.type : "bill";
+const BILL_TAB_KEY = "mymoney.recurringTab";
+
 function RecurringSection() {
   const bills = useAppStore((s) => s.bills);
   const [editing, setEditing] = useState<{ item: UpcomingBill | null } | null>(null);
-  const sorted = [...bills].sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.dueDay - b.dueDay);
-  const monthly = bills
+  // Remembered on this device, like the Investments tabs on Wealth.
+  const [tab, setTabState] = useState<BillGroup | "all">(() => {
+    try {
+      return (localStorage.getItem(BILL_TAB_KEY) as BillGroup | null) ?? "all";
+    } catch {
+      return "all";
+    }
+  });
+  const setTab = (t: BillGroup | "all") => {
+    setTabState(t);
+    try {
+      localStorage.setItem(BILL_TAB_KEY, t);
+    } catch {
+      // Storage can be unavailable (private mode); the tab just isn't remembered.
+    }
+  };
+
+  const groups = BILL_GROUPS.map((g) => ({ ...g, count: bills.filter((b) => groupOf(b) === g.value).length })).filter((g) => g.count > 0);
+  // A remembered group that's now empty (or only one group at all) shows everything.
+  const active = groups.length > 1 && groups.some((g) => g.value === tab) ? tab : "all";
+  const shown = active === "all" ? bills : bills.filter((b) => groupOf(b) === active);
+  const sorted = [...shown].sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.dueDay - b.dueDay);
+  const monthly = shown
     .filter((b) => b.isActive)
     .reduce((s, b) => s + monthlyEquivalent(b), 0);
+  const groupLabel = BILL_GROUPS.find((g) => g.value === active)?.label;
 
   return (
     <Card>
       <div id="recurring" className="scroll-mt-6" />
       <CardHeader
         title="Recurring payments"
-        sub={bills.length ? `About ${rupees(Math.round(monthly))} a month` : undefined}
+        sub={bills.length ? `${groupLabel ? `${groupLabel}: about` : "About"} ${rupees(Math.round(monthly))} a month` : undefined}
         action={<Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setEditing({ item: null })}>Add</Button>}
       />
       {bills.length === 0 ? (
         <EmptyState icon={<CalendarClock className="h-5 w-5" />} title="Nothing recurring yet" body="Rent, EMIs, SIPs and premiums you add here show up under Due this month." />
       ) : (
-        <ul className="divide-y divide-line">
-          {sorted.map((b) => (
-            <li key={b.id}>
-              <button type="button" onClick={() => setEditing({ item: b })} className={cx("flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-left hover:bg-surface-2", !b.isActive && "opacity-50")}>
-                <span className="text-lg" aria-hidden="true">{b.categoryEmoji || "•"}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-medium text-ink">{b.name}</span>
-                  <span className="block truncate text-[13px] text-ink-3">
-                    {!b.isActive ? "Paused" : howOften(b)}
-                    {b.isActive && b.autoPay && b.frequency !== "daily" ? " · pays itself" : ""}
-                    {b.accountId && b.accountName ? ` · ${b.accountName}` : ""}
+        <>
+          {groups.length > 1 && (
+            <div className="no-scrollbar -mx-1 mb-2 flex gap-2 overflow-x-auto px-1 pb-0.5" aria-label="Recurring payment groups">
+              <Chip active={active === "all"} onClick={() => setTab("all")}>
+                All <span className="opacity-60">{bills.length}</span>
+              </Chip>
+              {groups.map((g) => (
+                <Chip key={g.value} active={active === g.value} onClick={() => setTab(g.value)}>
+                  {g.label} <span className="opacity-60">{g.count}</span>
+                </Chip>
+              ))}
+            </div>
+          )}
+          <ul className="divide-y divide-line">
+            {sorted.map((b) => (
+              <li key={b.id}>
+                <button type="button" onClick={() => setEditing({ item: b })} className={cx("flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-left hover:bg-surface-2", !b.isActive && "opacity-50")}>
+                  <span className="text-lg" aria-hidden="true">{b.categoryEmoji || "•"}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-medium text-ink">{b.name}</span>
+                    <span className="block truncate text-[13px] text-ink-3">
+                      {!b.isActive ? "Paused" : howOften(b)}
+                      {b.isActive && b.autoPay && b.frequency !== "daily" ? " · pays itself" : ""}
+                      {b.accountId && b.accountName ? ` · ${b.accountName}` : ""}
+                    </span>
                   </span>
-                </span>
-                <Money value={b.amount} className="text-[15px] font-semibold" />
-              </button>
-            </li>
-          ))}
-        </ul>
+                  <Money value={b.amount} className="text-[15px] font-semibold" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       <BillForm open={!!editing} onClose={() => setEditing(null)} bill={editing?.item ?? null} />
     </Card>

@@ -25,11 +25,11 @@ type Status = "loading" | "signed-out" | "ready";
 export default function App() {
   const [status, setStatus] = useState<Status>("loading");
 
-  // Sign-in state drives everything: on sign-in, move any old wallet/vault
-  // data into accounts (once), then keep the store in step with Firestore.
+  // Sign-in state drives everything: on sign-in, keep the store in step with
+  // Firestore, and move any old wallet/vault data into accounts (once).
   useEffect(() => {
     let stopSync: (() => void) | null = null;
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       stopSync?.();
       stopSync = null;
       const store = useAppStore.getState();
@@ -61,15 +61,14 @@ export default function App() {
       clearSignedOutOnPurpose();
       setStatus("loading");
       store.setUser({ uid: user.uid, name: user.displayName, email: user.email, isAnonymous: user.isAnonymous });
-      try {
-        await migrateWalletAndVault(user.uid);
-      } catch (e) {
-        // Not fatal: it retries on the next sign-in.
-        console.error("Moving wallet/vault to accounts failed:", e);
-      }
-      if (auth.currentUser?.uid !== user.uid) return; // signed out meanwhile
       stopSync = startSync(user.uid);
       setStatus("ready");
+      // In the background, so opening the app never waits on the server for
+      // it; it's a quick no-op once done, and the store follows any changes.
+      migrateWalletAndVault(user.uid).catch((e) => {
+        // Not fatal: it retries on the next sign-in.
+        console.error("Moving wallet/vault to accounts failed:", e);
+      });
     });
     return () => {
       unsubscribe();

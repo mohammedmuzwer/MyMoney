@@ -1,5 +1,10 @@
 import { initializeApp } from "firebase/app";
-import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
+import {
+  connectFirestoreEmulator,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from "firebase/firestore";
 import {
   connectAuthEmulator,
   getAuth,
@@ -33,7 +38,16 @@ const firebaseConfig = useEmulators
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+/**
+ * On the website, keep a copy of your data on this device: the app opens
+ * straight away with what it had last time, then catches up with the server
+ * (and saves changes made offline once it's back online). The practice server
+ * keeps nothing, so a restored practice database never shows old copies.
+ */
+export const db = initializeFirestore(
+  app,
+  useEmulators ? {} : { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) },
+);
 
 if (useEmulators) {
   // On the computer running them, talk to the emulators directly. From a

@@ -21,6 +21,18 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
+    rolldownOptions: {
+      output: {
+        // Libraries in files of their own: they rarely change, so after an
+        // update a phone downloads only the app's own, smaller file again.
+        codeSplitting: {
+          groups: [
+            { name: 'firebase', test: /node_modules[\\/](@firebase|firebase)[\\/]/, priority: 2 },
+            { name: 'vendor', test: /node_modules[\\/]/, priority: 1 },
+          ],
+        },
+      },
+    },
   },
   server: mode === 'emulator' ? { proxy: emulatorProxy } : {},
 }))

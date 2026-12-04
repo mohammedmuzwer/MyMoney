@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ChevronDown, Plus } from "lucide-react";
+import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ArrowDown, ArrowUp, ChevronDown, Plus } from "lucide-react";
 import { useAppStore, isCurrentMonth } from "../lib/store";
-import { useMonthEntries, useTopUpOutlooks } from "../lib/hooks";
+import { useMonthEntries, usePastMonthsEntries, useTopUpOutlooks } from "../lib/hooks";
 import { TopUpChanceLine } from "../components/TopUpChance";
-import { summarize } from "../lib/entries";
+import { monthBounds, summarize, txnDate } from "../lib/entries";
 import { billsForMonth, cycleDays, entryTypeForBill, isAutoDaily, isAutoPay, type BillInMonth } from "../lib/bills";
 import type { Account, Transaction } from "../lib/types";
 import { AccountSheet } from "../components/AccountSheet";
@@ -13,8 +13,10 @@ import { markBillPaid } from "../lib/transactions";
 import { categoriesFor, lookupCategory } from "../lib/categories";
 import { budgetFor, daysLeftInMonth, spendingRows, type SpendingRow } from "../lib/budgetMath";
 import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
+import { MonthByMonth } from "../components/MonthByMonth";
+import { changeFrom, comparedSpending, comparisonFor, comparisonLabel, hasMoney, monthTotals } from "../lib/trendMath";
 import { cardLimitLeft, netWorthParts } from "../lib/wealth";
-import { exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
+import { compactRupees, exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
 import { MonthSwitcher, EntryList } from "../components/entries";
 import { AccountForm } from "./settings/AccountForm";
 import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, Sheet, Spinner } from "../components/ui";
@@ -34,6 +36,23 @@ export default function MonthScreen() {
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
 
   const summary = useMemo(() => summarize(entries ?? []), [entries]);
+  const past = usePastMonthsEntries(month.year, month.month, 5);
+  // The last six months for the chart: this month's own entries, and the five before.
+  const months = useMemo(() => {
+    if (!past) return null;
+    const { start, end } = monthBounds(month.year, month.month);
+    const before = past.txns.filter((t) => {
+      const d = txnDate(t);
+      return d < start || d >= end;
+    });
+    return monthTotals([...(entries ?? []), ...before], month.year, month.month, 6);
+  }, [past, entries, month.year, month.month]);
+  // Each category against last month (up to the same day, for the month you're in).
+  const compare = useMemo(() => {
+    if (!past || past.loading) return null;
+    const c = comparisonFor(month.year, month.month);
+    return { before: comparedSpending(past.txns, c), label: comparisonLabel(c) };
+  }, [past, month.year, month.month]);
   const worth = netWorthParts(accounts, investments, loans);
   const monthName = monthLabel(month.year, month.month).split(" ")[0];
 
@@ -81,8 +100,11 @@ export default function MonthScreen() {
       <AccountTiles accounts={accounts} onOpen={setChecking} />
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <WhereItWent summary={summary} />
+        <WhereItWent summary={summary} compare={compare} />
         <DueThisMonth entries={entries} />
+        {months && months.filter(hasMoney).length >= 2 && (
+          <MonthByMonth key={`${month.year}-${month.month}`} months={months} loading={!!past?.loading || entries === null} />
+        )}
         {isCurrentMonth(month) && <NextMonths entries={entries} />}
         <MoneyIn summary={summary} />
         <Card>
@@ -199,7 +221,10 @@ function Stat({ label, value, dot }: { label: string; value: number; dot: string
  * Spending by category, biggest first. A category with a budget shows what's
  * left of it (amber from 85%, red when over); tap any category to set one.
  */
-function WhereItWent({ summary }: { summary: ReturnType<typeof summarize> }) {
+/** Spending in the period compared with (see lib/trendMath), and what to call it. */
+type Compare = { before: Map<string, number>; label: string } | null;
+
+function WhereItWent({ summary, compare }: { summary: ReturnType<typeof summarize>; compare: Compare }) {
   const custom = useAppStore((s) => s.categories);
   const budgets = useAppStore((s) => s.budgets);
   const month = useAppStore((s) => s.month);
@@ -229,7 +254,16 @@ function WhereItWent({ summary }: { summary: ReturnType<typeof summarize> }) {
       ) : (
         <ul className="-mx-2 flex flex-col gap-0.5">
           {rows.map((r) => (
-            <SpendingItem key={r.name} row={r} max={max} total={summary.spent} daysLeft={daysLeft} onOpen={() => setEditing({ category: r.name })} />
+            <SpendingItem
+              key={r.name}
+              row={r}
+              max={max}
+              total={summary.spent}
+              daysLeft={daysLeft}
+              change={compare ? changeFrom(compare.before, r.name, r.amount) : 0}
+              compareLabel={compare?.label ?? ""}
+              onOpen={() => setEditing({ category: r.name })}
+            />
           ))}
           {rest > 0 && (
             <li className="px-2 py-1.5">
@@ -250,8 +284,11 @@ function WhereItWent({ summary }: { summary: ReturnType<typeof summarize> }) {
           )}
         </ul>
       )}
-      {budgets.length === 0 && rows.length > 0 && (
-        <p className="mt-3 text-[13px] text-ink-3">Tap a category to give it a monthly budget.</p>
+      {rows.length > 0 && (
+        <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
+          {compare && <>Arrows show the change from {compare.label}. </>}
+          {budgets.length === 0 && "Tap a category to give it a monthly budget."}
+        </p>
       )}
       <BudgetSheet target={editing} spentBy={summary.spentBy} monthName={monthName} onClose={() => setEditing(null)} />
     </Card>
@@ -263,12 +300,17 @@ function SpendingItem({
   max,
   total,
   daysLeft,
+  change,
+  compareLabel,
   onOpen,
 }: {
   row: SpendingRow;
   max: number;
   total: number;
   daysLeft: number | null;
+  /** More (+) or less (−) than in the period compared with; 0 to show nothing. */
+  change: number;
+  compareLabel: string;
   onOpen: () => void;
 }) {
   const custom = useAppStore((s) => s.categories);
@@ -285,7 +327,11 @@ function SpendingItem({
       <button
         type="button"
         onClick={onOpen}
-        aria-label={line ? `${row.name}: ${status}. Change the budget` : `${row.name}: ${rupees(row.amount)}. Set a budget`}
+        aria-label={
+          (line ? `${row.name}: ${status}` : `${row.name}: ${rupees(row.amount)}`) +
+          (change ? `, ${rupees(Math.abs(change))} ${change > 0 ? "more" : "less"} than ${compareLabel}` : "") +
+          (line ? ". Change the budget" : ". Set a budget")
+        }
         className="block w-full rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-2"
       >
         <span className="mb-1 flex items-center justify-between gap-2 text-sm">
@@ -294,6 +340,12 @@ function SpendingItem({
             <span className="truncate text-ink">{row.name}</span>
           </span>
           <span className="flex items-center gap-2">
+            {change !== 0 && (
+              <span className="flex items-center text-[12px] font-medium text-ink-2" aria-hidden="true">
+                {change > 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+                {compactRupees(Math.round(Math.abs(change)))}
+              </span>
+            )}
             {!line && <span className="text-[12px] text-ink-3">{pct(row.amount, total)}%</span>}
             <Money value={row.amount} className="font-medium" />
           </span>

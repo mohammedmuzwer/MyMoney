@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { runAutoTopUp, subscribeBillPayments, subscribeEntriesSince, subscribeMonthTransactions, syncAutoPayments, syncDailyPayments } from "./transactions";
+import { runAutoTopUp, subscribeBillPayments, subscribeEntriesBetween, subscribeEntriesSince, subscribeMonthTransactions, syncAutoPayments, syncDailyPayments } from "./transactions";
 import { billsForMonth, isAutoDaily, isAutoPay } from "./bills";
 import { activeTopUp, SPEED_DAYS, topUpOutlook, topUpsNeeded, type TopUpOutlook } from "./topUp";
 import { toDateInput, txnDate } from "./entries";
@@ -164,6 +164,22 @@ export function useMonthEntries(year: number, month: number): Transaction[] | nu
   );
 
   return loaded?.key === key ? loaded.txns : null;
+}
+
+/**
+ * Entries from the `count` months before year/month (not that month itself),
+ * kept live, for This month's month-by-month chart. Null until the first
+ * load; on moving to another month it keeps the last ones, marked `loading`,
+ * so the chart holds its place while the new months come in.
+ */
+export function usePastMonthsEntries(year: number, month: number, count: number): { txns: Transaction[]; loading: boolean } | null {
+  const key = `${year}-${month}-${count}`;
+  const [loaded, setLoaded] = useState<{ key: string; txns: Transaction[] } | null>(null);
+  useEffect(
+    () => subscribeEntriesBetween(new Date(year, month - count, 1), new Date(year, month, 1), (txns) => setLoaded({ key, txns })),
+    [year, month, count, key],
+  );
+  return loaded ? { txns: loaded.txns, loading: loaded.key !== key } : null;
 }
 
 /**

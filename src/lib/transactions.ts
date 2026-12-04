@@ -216,12 +216,17 @@ export const subscribeMonthTransactions = (
   month: number,
   cb: (t: Transaction[]) => void,
 ) => {
+  const { start, end } = monthBounds(year, month);
+  return subscribeEntriesBetween(start, end, cb);
+};
+
+/** Live list of the entries dated from `start` up to (not including) `end`, newest first. */
+export const subscribeEntriesBetween = (start: Date, end: Date, cb: (t: Transaction[]) => void) => {
   const user = auth.currentUser;
   if (!user) {
     cb([]);
     return () => {};
   }
-  const { start, end } = monthBounds(year, month);
   return onSnapshot(
     query(
       collection(db, "users", user.uid, "transactions"),
@@ -232,7 +237,7 @@ export const subscribeMonthTransactions = (
     (snap) =>
       cb(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Transaction))),
     (err) => {
-      console.error("Month entries subscription error:", err);
+      console.error("Entries subscription error:", err);
       cb([]);
     },
   );

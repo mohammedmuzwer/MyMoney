@@ -56,6 +56,11 @@
   --hero-spent: #eea383;
   --hero-invest: #a9c6ea;
 
+  /* Month by month chart: spent, invested, left (checked for contrast and colour blindness on the card). */
+  --chart-spent: #b0502a;
+  --chart-invest: #2f64a8;
+  --chart-left: #1d7a4b;
+
   /* The MM logo: gold on an emerald tile (index.html's opening animation matches). */
   --brand-tile-a: #17543f;
   --brand-tile-b: #0b3227;
@@ -118,6 +123,10 @@
   --hero-gold: #d6b676;
   --hero-spent: #ef9b7d;
   --hero-invest: #95b5e6;
+
+  --chart-spent: #e0805c;
+  --chart-invest: #5b8fd9;
+  --chart-left: #4fb383;
 
   /* Gold on a midnight tile. */
   --brand-tile-a: #252a39;

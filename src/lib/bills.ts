@@ -12,6 +12,60 @@ const periodMonths = (f: UpcomingBill["frequency"]) =>
   f === "yearly" ? 12 : f === "quarterly" ? 3 : 1;
 const monthIndex = (d: Date) => d.getFullYear() * 12 + d.getMonth();
 const daysIn = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
+const DAY_MS = 86_400_000;
+const valid = (d: Date | null): d is Date => !!d && !Number.isNaN(d.getTime());
+const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+/** Whole days from a to b, steady across clock changes. */
+const daysBetween = (a: Date, b: Date) => Math.round((dayStart(b).getTime() - dayStart(a).getTime()) / DAY_MS);
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+/** "2026-12-04": one key per calendar day. */
+const dayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** A plan renewed every so many days (a 90-day phone plan) is 90 apart by default. */
+export const DEFAULT_EVERY_DAYS = 90;
+export const cycleDays = (b: Pick<UpcomingBill, "everyDays">) =>
+  Math.max(1, Math.round(b.everyDays && b.everyDays > 0 ? b.everyDays : DEFAULT_EVERY_DAYS));
+
+/**
+ * The day an every-N-days payment counts from: its last payment, or, if it
+ * hasn't been paid yet, the day it was added (its first due date).
+ */
+const cycleAnchor = (b: UpcomingBill): Date | null => {
+  const last = b.lastPaidDate ? new Date(b.lastPaidDate) : null;
+  if (valid(last)) return dayStart(last);
+  const created = b.createdAt ? new Date(b.createdAt) : null;
+  return valid(created) ? dayStart(created) : null;
+};
+
+/** Due dates of an every-N-days payment from `from` up to (not including) `to`. */
+const cycleDatesBetween = (b: UpcomingBill, from: Date, to: Date): Date[] => {
+  const anchor = cycleAnchor(b);
+  if (!anchor) return [];
+  const n = cycleDays(b);
+  const out: Date[] = [];
+  for (let k = Math.ceil(daysBetween(anchor, from) / n); ; k++) {
+    const d = addDays(anchor, k * n);
+    if (d >= to) break;
+    out.push(d);
+  }
+  return out;
+};
+
+/** When an every-N-days payment is next due: the first due date after the last payment. */
+export const nextCycleDate = (b: UpcomingBill): Date | null => {
+  const anchor = cycleAnchor(b);
+  if (!anchor) return null;
+  return b.lastPaidDate ? addDays(anchor, cycleDays(b)) : anchor;
+};
+
+/** About how much a recurring payment comes to in a month, for totals. */
+export const monthlyEquivalent = (b: UpcomingBill) =>
+  b.frequency === "daily"
+    ? b.amount * 30
+    : b.frequency === "days"
+    ? (b.amount * 365) / 12 / cycleDays(b)
+    : b.amount / periodMonths(b.frequency);
 
 /**
  * The first month a recurring payment counts in: when it was added, or an
@@ -102,6 +156,19 @@ export const billsForMonth = (
       // Nothing more once its last payment's month has gone (a 5-year premium term).
       const end = bill.endDate ? new Date(bill.endDate) : null;
       if (end && !Number.isNaN(end.getTime()) && target > monthIndex(end)) return [];
+      if (bill.frequency === "days") {
+        const dates = cycleDatesBetween(bill, new Date(year, month, 1), new Date(year, month + 1, 1));
+        if (dates.length === 0) return [];
+        const amount = round2(bill.amount * dates.length);
+        const spent = spentToward(bill);
+        const last = bill.lastPaidDate ? new Date(bill.lastPaidDate) : null;
+        // Paid up to a due date once the last payment was on or after it.
+        const unpaid = dates.filter((d) => !valid(last) || dayStart(last) < d);
+        const paid = unpaid.length === 0 || (spent > 0 && spent >= amount);
+        const due = paid ? dates[dates.length - 1] : unpaid[0];
+        const left = paid ? 0 : round2(Math.max(0, Math.min(amount - spent, bill.amount * unpaid.length)));
+        return [{ bill, due, amount, paid, overdue: !paid && due < today, spent, left }];
+      }
       const period = periodMonths(bill.frequency);
       if (period > 1) {
         const anchor = new Date(bill.lastPaidDate ?? bill.createdAt ?? "");
@@ -190,7 +257,6 @@ export const isAutoDaily = (b: UpcomingBill) => b.frequency === "daily" && !!b.a
  */
 export const dailyCatchUp = (b: UpcomingBill, now = new Date()): DailyCatchUp[] => {
   if (!isAutoDaily(b) || !b.isActive || !(b.amount > 0)) return [];
-  const valid = (d: Date | null) => !!d && !Number.isNaN(d.getTime());
   const created = b.createdAt ? new Date(b.createdAt) : null;
   const last = b.lastPaidDate ? new Date(b.lastPaidDate) : null;
   const current = monthIndex(now);
@@ -218,6 +284,49 @@ export const dailyCatchUp = (b: UpcomingBill, now = new Date()): DailyCatchUp[] 
   return out;
 };
 
+/** Pays itself: logged on its due dates by the app (see autoPayDates). Daily ones have their own way. */
+export const isAutoPay = (b: UpcomingBill) => !!b.autoPay && !!b.accountId && b.frequency !== "daily";
+
+/**
+ * Due dates a payment that pays itself (a Jio auto-recharge, a SIP's
+ * auto-debit) has reached without being logged: after its last payment,
+ * from the day auto-pay was turned on (or it was added), up to today. A
+ * year back at most. The app logs one entry for each (syncAutoPayments).
+ */
+export const autoPayDates = (b: UpcomingBill, now = new Date()): Date[] => {
+  if (!isAutoPay(b) || !b.isActive || !(b.amount > 0)) return [];
+  const today = dayStart(now);
+  const sinceRaw = new Date(b.autoPaySince ?? b.createdAt ?? "");
+  const since = valid(sinceRaw) ? dayStart(sinceRaw) : today;
+  const end = b.endDate ? new Date(b.endDate) : null;
+  const last = b.lastPaidDate ? new Date(b.lastPaidDate) : null;
+  const earliest = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate());
+  const from = since > earliest ? since : earliest;
+  let dates: Date[];
+  if (b.frequency === "days") {
+    dates = cycleDatesBetween(b, from, addDays(today, 1)).filter((d) => !valid(last) || dayStart(last) < d);
+  } else {
+    // Monthly / quarterly / yearly: the due day in each month it falls due,
+    // after the month of the last payment.
+    const period = periodMonths(b.frequency);
+    const anchorRaw = new Date(b.lastPaidDate ?? b.createdAt ?? "");
+    const anchor = valid(anchorRaw) ? monthIndex(anchorRaw) : monthIndex(today);
+    dates = [];
+    for (let m = monthIndex(from); m <= monthIndex(today); m++) {
+      if ((((m - anchor) % period) + period) % period !== 0) continue;
+      if (valid(last) && m <= monthIndex(last)) continue;
+      const y = Math.floor(m / 12);
+      const mo = m % 12;
+      const d = new Date(y, mo, Math.min(b.dueDay || 1, daysIn(y, mo)));
+      if (d >= from && d <= today) dates.push(d);
+    }
+  }
+  return valid(end) ? dates.filter((d) => monthIndex(d) <= monthIndex(end)) : dates;
+};
+
+/** The id of the entry auto-pay logs for one due date, so it's only ever logged once. */
+export const autoPayEntryId = (billId: string, due: Date) => `auto-${billId}-${dayKey(due)}`;
+
 /** Current category name: older "EMI" is now "Loan EMI", "SIP" is "Mutual Fund". */
 const billCategory = (b: UpcomingBill) => canonicalCategory(b.category);
 
@@ -232,6 +341,7 @@ export const entryTypeForBill = (b: UpcomingBill): Transaction["type"] => {
 /** The recurring payment created by an entry's "Repeats monthly" switch. */
 export const recurringFromEntry = (
   entry: EntryInput,
+  repeat: { frequency?: UpcomingBill["frequency"]; everyDays?: number; autoPay?: boolean } = {},
 ): Omit<UpcomingBill, "id"> => ({
   name: entry.note?.trim() || entry.category,
   amount: entry.amount,
@@ -241,7 +351,9 @@ export const recurringFromEntry = (
   accountId: entry.accountId ?? "",
   accountName: entry.accountName ?? "",
   dueDay: new Date(entry.date).getDate(),
-  frequency: "monthly",
+  frequency: repeat.frequency ?? "monthly",
+  ...(repeat.frequency === "days" ? { everyDays: Math.max(1, Math.round(repeat.everyDays ?? DEFAULT_EVERY_DAYS)) } : {}),
+  ...(repeat.autoPay ? { autoPay: true, autoPaySince: new Date().toISOString() } : {}),
   type:
     entry.type === "invest"
       ? "sip"

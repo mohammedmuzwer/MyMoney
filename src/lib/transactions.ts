@@ -19,7 +19,7 @@ import {
   type WriteBatch,
 } from "firebase/firestore";
 import type { Account, IncomeSource, Transaction, UpcomingBill } from "./types";
-import { billPaymentEntry, dailyCatchUp, entryTypeForBill } from "./bills";
+import { autoPayDates, autoPayEntryId, billPaymentEntry, dailyCatchUp, entryTypeForBill } from "./bills";
 import { activeTopUp, topUpEntry, topUpsNeeded } from "./topUp";
 import {
   txnDate,
@@ -380,6 +380,58 @@ export const syncDailyPayments = async (bills: UpcomingBill[], now = new Date())
 };
 
 const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
+
+/**
+ * Log payments that pay themselves (a Jio auto-recharge, a SIP's
+ * auto-debit) for each due date they've reached: the entry is dated on the
+ * due date, the money leaves the account, and the next due date counts from
+ * it. Each is a transaction with a fixed entry id, so two open devices never
+ * log the same due date twice.
+ */
+export const syncAutoPayments = async (bills: UpcomingBill[], now = new Date()) => {
+  const userId = uid();
+  for (const b of bills) {
+    for (const due of autoPayDates(b, now)) {
+      await runTransaction(db, async (tx) => {
+        const billRef = doc(db, "users", userId, "upcomingBills", b.id);
+        const entryRef = doc(db, "users", userId, "transactions", autoPayEntryId(b.id, due));
+        const accountRef = doc(db, "users", userId, "accounts", b.accountId);
+        const [billSnap, entrySnap, accountSnap] = [await tx.get(billRef), await tx.get(entryRef), await tx.get(accountRef)];
+        if (!billSnap.exists() || entrySnap.exists() || !accountSnap.exists()) return;
+        // Paid by hand, or logged on another device, since we looked.
+        const fresh = { ...(billSnap.data() as UpcomingBill), id: b.id };
+        if (!autoPayDates(fresh, now).some((d) => d.getTime() === due.getTime())) return;
+
+        const account = { id: accountSnap.id, ...accountSnap.data() } as Account;
+        const isToday = due.toDateString() === now.toDateString();
+        const date = isToday ? now.toISOString() : new Date(due.getFullYear(), due.getMonth(), due.getDate(), 9).toISOString();
+        const entry = { ...billPaymentEntry(fresh, account, due, now, fresh.amount), date };
+        const effect = balanceEffect(entry);
+        if (!effect) return;
+        const holdings = Object.entries(holdingEffect(entry)).filter(([, delta]) => delta);
+        const holdingSnaps: Awaited<ReturnType<typeof tx.get>>[] = [];
+        for (const [id] of holdings) holdingSnaps.push(await tx.get(doc(db, "users", userId, "investments", id)));
+
+        tx.set(entryRef, { ...withoutUndefined(entry), createdAt: Timestamp.now() });
+        for (const [accountId, delta] of Object.entries(effect.accounts)) {
+          if (!delta) continue;
+          if (accountId === account.id) tx.update(accountRef, { balance: increment(delta) });
+        }
+        holdings.forEach(([, delta], i) => {
+          const snap = holdingSnaps[i];
+          if (!snap.exists()) return;
+          const recordedPutIn = Number((snap.data() as { investedAmount?: number }).investedAmount ?? 0) > 0;
+          tx.update(snap.ref, {
+            currentValue: increment(delta),
+            ...(recordedPutIn ? { investedAmount: increment(delta) } : {}),
+            updatedAt: now.toISOString(),
+          });
+        });
+        tx.update(billRef, { lastPaidDate: date });
+      });
+    }
+  }
+};
 
 /**
  * Auto top-up: if the wallet is below its line, log the "Top up" transfer(s)

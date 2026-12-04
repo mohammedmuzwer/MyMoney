@@ -12,6 +12,7 @@ export const DEFAULT_CATEGORIES: Record<CategoryKind, CategoryDef[]> = {
     { name: "Groceries", emoji: "🛒", color: "#81b29a" },
     { name: "Rent", emoji: "🏠", color: "#7c6fd6" },
     { name: "Bills", emoji: "💡", color: "#d4a017" },
+    { name: "Mobile recharge", emoji: "📱", color: "#5b8c3a" },
     { name: "Transport", emoji: "🚌", color: "#3d8bd4" },
     { name: "Fuel", emoji: "⛽", color: "#e76f51" },
     { name: "Shopping", emoji: "🛍️", color: "#d9668f" },
@@ -55,7 +56,8 @@ export const DEFAULT_CATEGORIES: Record<CategoryKind, CategoryDef[]> = {
 export const categoriesFor = (kind: CategoryKind, custom: CustomCategory[]) => [
   ...DEFAULT_CATEGORIES[kind].filter((c) => c.name !== "Other"),
   ...custom
-    .filter((c) => c.kind === kind)
+    // A custom one with a built-in's name (made before it was built in) shows once.
+    .filter((c) => c.kind === kind && !DEFAULT_CATEGORIES[kind].some((d) => d.name === c.name))
     .map(({ name, emoji, color }) => ({ name, emoji, color })),
   DEFAULT_CATEGORIES[kind].find((c) => c.name === "Other")!,
 ];

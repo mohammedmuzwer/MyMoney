@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useAppStore } from "../../lib/store";
 import { addUpcomingBill, deleteUpcomingBill, updateUpcomingBill } from "../../lib/transactions";
 import { canonicalCategory, categoriesFor, lookupCategory } from "../../lib/categories";
-import { parseAmount } from "../../lib/format";
+import { DEFAULT_EVERY_DAYS, nextCycleDate } from "../../lib/bills";
+import { dateInputToISO, toDateInput } from "../../lib/entries";
+import { parseAmount, shortDate } from "../../lib/format";
 import type { UpcomingBill } from "../../lib/types";
 import { ErrorNote, Field, FormFooter, MoneyInput, Segmented, Select, Sheet, TextInput, Toggle } from "../../components/ui";
 
@@ -39,6 +41,15 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
   const [frequency, setFrequency] = useState<UpcomingBill["frequency"]>(bill?.frequency ?? "monthly");
   const [accountId, setAccountId] = useState(bill?.accountId ?? "");
   const [active, setActive] = useState(bill?.isActive ?? true);
+  const [everyDays, setEveryDays] = useState(String(bill?.everyDays ?? DEFAULT_EVERY_DAYS));
+  const storedLastPaid = bill?.lastPaidDate ? toDateInput(new Date(bill.lastPaidDate)) : "";
+  const [lastPaid, setLastPaid] = useState(storedLastPaid || toDateInput(new Date()));
+  const [autoPay, setAutoPay] = useState(bill?.autoPay ?? false);
+  const days = Number(everyDays);
+  const nextDue =
+    frequency === "days" && Number.isInteger(days) && days >= 1 && lastPaid
+      ? nextCycleDate({ frequency: "days", everyDays: days, lastPaidDate: dateInputToISO(lastPaid) } as UpcomingBill)
+      : null;
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -54,6 +65,21 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
     if (!name.trim()) return setError("Give it a name, e.g. House rent.");
     if (!Number.isFinite(value) || value <= 0) return setError("Enter the amount.");
     const account = accounts.find((a) => a.id === accountId);
+    if (frequency === "days" && !(Number.isInteger(days) && days >= 1 && days <= 366))
+      return setError("Enter how many days apart it repeats, like 90.");
+    if (autoPay && frequency !== "daily" && !account) return setError("Pick the account it's paid from, so it can pay itself.");
+    // Turning auto-pay on counts from today: earlier due dates stay as they are.
+    const autoFields =
+      frequency === "daily"
+        ? {}
+        : autoPay && !bill?.autoPay
+        ? { autoPay: true, autoPaySince: new Date().toISOString() }
+        : { autoPay };
+    // Every-N-days payments count from the last payment's date.
+    const cycleFields =
+      frequency === "days"
+        ? { everyDays: days, ...(lastPaid && lastPaid !== storedLastPaid ? { lastPaidDate: dateInputToISO(lastPaid) } : {}) }
+        : {};
     const look = lookupCategory(kind === "sip" ? "invest" : kind === "bill" && !fixedCategory ? "expense" : "bill", finalCategory, custom);
     const data = {
       name: name.trim(),
@@ -67,6 +93,8 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
       accountId: account?.id ?? "",
       accountName: account?.name ?? "",
       isActive: active,
+      ...autoFields,
+      ...cycleFields,
     } satisfies Partial<UpcomingBill>;
     setSaving(true);
     try {
@@ -74,7 +102,7 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
         // Name, amount and type of linked payments come from the loan / policy / SIP.
         await updateUpcomingBill(
           bill.id,
-          linked ? { dueDay: data.dueDay, accountId: data.accountId, accountName: data.accountName, isActive: active } : data,
+          linked ? { dueDay: data.dueDay, accountId: data.accountId, accountName: data.accountName, isActive: active, ...autoFields } : data,
         );
       } else {
         await addUpcomingBill({ ...data, createdAt: new Date().toISOString() });
@@ -137,7 +165,7 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
         </>
       )}
       <div className="grid gap-x-3 sm:grid-cols-2">
-        {frequency !== "daily" && (
+        {frequency !== "daily" && frequency !== "days" && (
         <Field label="Due on" htmlFor="bill-due">
           <Select id="bill-due" value={dueDay} onChange={(e) => setDueDay(e.target.value)}>
             {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
@@ -160,14 +188,33 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
         </Field>
       </div>
       {!linked && (
-        <Field label="Repeats">
-          <Segmented
-            options={[{ value: "daily", label: "Daily" }, { value: "monthly", label: "Monthly" }, { value: "quarterly", label: "Quarterly" }, { value: "yearly", label: "Yearly" }]}
-            value={frequency}
-            onChange={setFrequency}
-            size="sm"
-          />
+        <Field label="Repeats" htmlFor="bill-repeats">
+          <Select id="bill-repeats" value={frequency} onChange={(e) => setFrequency(e.target.value as UpcomingBill["frequency"])}>
+            <option value="daily">Every day</option>
+            <option value="monthly">Every month</option>
+            <option value="quarterly">Every 3 months</option>
+            <option value="yearly">Every year</option>
+            <option value="days">Every few days</option>
+          </Select>
         </Field>
+      )}
+      {frequency === "days" && (
+        <div className="grid gap-x-3 sm:grid-cols-2">
+          <Field label="Every how many days" htmlFor="bill-every">
+            <TextInput id="bill-every" inputMode="numeric" value={everyDays} onChange={(e) => setEveryDays(e.target.value.replace(/\D/g, ""))} placeholder="90" />
+          </Field>
+          <Field label="Last paid on" htmlFor="bill-last" hint={nextDue ? `Next due ${shortDate(nextDue)} ${nextDue.getFullYear()}` : undefined}>
+            <TextInput id="bill-last" type="date" value={lastPaid} max={toDateInput(new Date())} onChange={(e) => e.target.value && setLastPaid(e.target.value)} />
+          </Field>
+        </div>
+      )}
+      {frequency !== "daily" && (
+        <Toggle
+          checked={autoPay}
+          onChange={setAutoPay}
+          label="Pays itself"
+          hint="An auto-debit or auto-recharge: logged from the account above on each due date."
+        />
       )}
       <Toggle checked={active} onChange={setActive} label="Active" hint="Paused payments don't show as due." />
       <ErrorNote>{error}</ErrorNote>

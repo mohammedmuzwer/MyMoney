@@ -211,10 +211,10 @@ export function Sheet({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true">
-      <div className="animate-fade absolute inset-0 bg-[var(--overlay)] backdrop-blur-[3px]" onClick={onClose} />
+      <div className="animate-fade absolute inset-0 touch-none bg-[var(--overlay)] backdrop-blur-[3px]" onClick={onClose} />
       <div
         className={cx(
-          "animate-sheet relative flex max-h-[92vh] w-full flex-col rounded-t-[28px] border border-b-0 border-line bg-surface shadow-sheet sm:max-h-[86vh] sm:rounded-[28px] sm:border-b sm:shadow-dialog",
+          "animate-sheet relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-[28px] border border-b-0 border-line bg-surface shadow-sheet sm:max-h-[86vh] sm:rounded-[28px] sm:border-b sm:shadow-dialog",
           wide ? "sm:max-w-2xl" : "sm:max-w-lg",
         )}
       >
@@ -225,7 +225,8 @@ export function Sheet({
             <X className="h-5 w-5" />
           </IconButton>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 pb-5 sm:px-6 sm:pb-6">{children}</div>
+        {/* Scrolls up and down only, and never drags the page behind with it. */}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 pb-5 sm:px-6 sm:pb-6">{children}</div>
         {footer && <div className="pb-safe border-t border-line px-5 py-3 sm:px-6">{footer}</div>}
       </div>
     </div>

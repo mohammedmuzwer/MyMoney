@@ -1,7 +1,7 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { CalendarDays, ListChecks, PieChart, Settings, Plus } from "lucide-react";
 import { useAppStore } from "../lib/store";
-import { useAutoTopUps, useDailyPayments } from "../lib/hooks";
+import { useAutoPayments, useAutoTopUps, useDailyPayments } from "../lib/hooks";
 import { Button } from "./ui";
 import { cx } from "./styles";
 import EntryForm from "./EntryForm";
@@ -30,6 +30,7 @@ export function Logo() {
 export default function AppShell() {
   const openEntry = useAppStore((s) => s.openEntry);
   useDailyPayments();
+  useAutoPayments();
   useAutoTopUps();
 
   return (

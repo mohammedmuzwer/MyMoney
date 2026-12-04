@@ -4,11 +4,11 @@ import { Plus } from "lucide-react";
 import { db, auth } from "../lib/firebase";
 import { useAppStore, defaultAccount, spendingAccount, type EntryMode, type EntryPreset } from "../lib/store";
 import { createEntry, deleteEntry, updateEntry, addUpcomingBill, type EntryInput } from "../lib/transactions";
-import { recurringFromEntry } from "../lib/bills";
+import { DEFAULT_EVERY_DAYS, recurringFromEntry } from "../lib/bills";
 import { canonicalCategory, categoriesFor, lookupCategory, SWATCHES } from "../lib/categories";
 import { dateInputToISO, isInvestment, toDateInput, txnDate } from "../lib/entries";
 import { exactRupees, parseAmount } from "../lib/format";
-import type { CategoryKind, Transaction } from "../lib/types";
+import type { CategoryKind, Transaction, UpcomingBill } from "../lib/types";
 import { AccountPicker, Chip, ErrorNote, Field, FormFooter, MoneyInput, Segmented, Select, Sheet, TextInput, Toggle } from "./ui";
 import { INVESTMENT_CATEGORY, cardLimitLeft } from "../lib/wealthMath";
 import { cx } from "./styles";
@@ -19,6 +19,14 @@ const MODES: { value: EntryMode; label: string }[] = [
   { value: "invest", label: "Invest" },
   { value: "emi", label: "EMI / bill" },
   { value: "transfer", label: "Transfer" },
+];
+
+/** How often a repeating entry comes round again. */
+const REPEATS: { value: UpcomingBill["frequency"]; label: string }[] = [
+  { value: "monthly", label: "Every month" },
+  { value: "quarterly", label: "Every 3 months" },
+  { value: "yearly", label: "Every year" },
+  { value: "days", label: "Every few days" },
 ];
 
 const KIND: Record<Exclude<EntryMode, "transfer">, CategoryKind> = {
@@ -101,6 +109,9 @@ function EntryFormBody({
   const [chosenLabels, setChosenLabels] = useState<string[]>(edit?.labels ?? []);
   const [fixed, setFixed] = useState(edit ? edit.expenseType === "fixed" : false);
   const [repeat, setRepeat] = useState(false);
+  const [repeatEvery, setRepeatEvery] = useState<UpcomingBill["frequency"]>("monthly");
+  const [everyDays, setEveryDays] = useState(String(DEFAULT_EVERY_DAYS));
+  const [autoPay, setAutoPay] = useState(false);
   /** Invest entries: the holding the money went into ("" = none). */
   const [investmentId, setInvestmentId] = useState(edit?.investmentId ?? "");
   const [newLabel, setNewLabel] = useState("");
@@ -193,6 +204,9 @@ function EntryFormBody({
   const save = async () => {
     const entry = build();
     if (typeof entry === "string") return setError(entry);
+    const days = Number(everyDays);
+    if (repeat && repeatEvery === "days" && !(Number.isInteger(days) && days >= 1 && days <= 366))
+      return setError("Enter how many days apart it repeats, like 90.");
     const outflow = entry.type !== "income";
     if (
       !edit &&
@@ -222,7 +236,7 @@ function EntryFormBody({
       } else {
         await createEntry(entry);
         if (repeat && entry.type !== "transfer" && entry.type !== "income") {
-          await addUpcomingBill(recurringFromEntry(entry));
+          await addUpcomingBill(recurringFromEntry(entry, { frequency: repeatEvery, everyDays: days, autoPay }));
         }
       }
       onDone();
@@ -360,12 +374,38 @@ function EntryFormBody({
       )}
 
       {!edit && (mode === "expense" || mode === "emi" || mode === "invest") && (
-        <Toggle
-          checked={repeat}
-          onChange={setRepeat}
-          label="Repeats monthly"
-          hint="Adds it to recurring payments so it shows as due each month."
-        />
+        <>
+          <Toggle
+            checked={repeat}
+            onChange={setRepeat}
+            label="Repeats"
+            hint="Adds it to recurring payments, so it shows when it's due again."
+          />
+          {repeat && (
+            <div className="-mt-1 mb-4 rounded-2xl border border-line p-3 [&>*:last-child]:mb-0">
+              <Field label="How often" htmlFor="entry-repeat">
+                <Select id="entry-repeat" value={repeatEvery} onChange={(e) => setRepeatEvery(e.target.value as UpcomingBill["frequency"])}>
+                  {REPEATS.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {repeatEvery === "days" && (
+                <Field label="Every how many days" htmlFor="entry-every" hint="Like a 90-day phone plan: next due that many days after this one.">
+                  <TextInput id="entry-every" inputMode="numeric" value={everyDays} onChange={(e) => setEveryDays(e.target.value.replace(/\D/g, ""))} placeholder="90" />
+                </Field>
+              )}
+              <Toggle
+                checked={autoPay}
+                onChange={setAutoPay}
+                label="Pays itself"
+                hint="An auto-debit or auto-recharge: logged from this account on each due date."
+              />
+            </div>
+          )}
+        </>
       )}
 
       <ErrorNote>{error}</ErrorNote>

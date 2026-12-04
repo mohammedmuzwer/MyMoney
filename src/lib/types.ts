@@ -130,8 +130,20 @@ export interface UpcomingBill {
   accountName: string;
   /** day of month, 1-31 (use 31 for "last day") */
   dueDay: number;
-  /** "daily": `amount` is taken every day (e.g. a daily gold SIP). */
-  frequency: "daily" | "monthly" | "quarterly" | "yearly";
+  /**
+   * "daily": `amount` is taken every day (e.g. a daily gold SIP).
+   * "days": every `everyDays` days, counted from the last payment (e.g. a
+   * 90-day phone plan).
+   */
+  frequency: "daily" | "monthly" | "quarterly" | "yearly" | "days";
+  /** For "days": how many days apart the payments are. */
+  everyDays?: number;
+  /**
+   * Pays itself (an auto-debit or auto-recharge): the app logs each payment
+   * from `accountId` on its due date, for due dates from `autoPaySince` on.
+   */
+  autoPay?: boolean;
+  autoPaySince?: string;
   type: UpcomingBillType;
   isActive: boolean;
   lastPaidDate?: string;

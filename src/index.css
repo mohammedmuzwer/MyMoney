@@ -161,6 +161,18 @@
     cursor: pointer;
     opacity: 0.6;
   }
+  /* iPhone: a date field otherwise keeps a fixed minimum width, which made
+     forms wider than the screen so they slid sideways; its text is also
+     centred by default. */
+  input[type='date'] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    min-width: 0;
+  }
+  input[type='date']::-webkit-date-and-time-value {
+    text-align: left;
+  }
 }
 
 @layer utilities {

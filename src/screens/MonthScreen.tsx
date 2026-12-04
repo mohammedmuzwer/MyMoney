@@ -5,7 +5,7 @@ import { useAppStore, isCurrentMonth } from "../lib/store";
 import { useMonthEntries, useTopUpOutlooks } from "../lib/hooks";
 import { TopUpChanceLine } from "../components/TopUpChance";
 import { summarize } from "../lib/entries";
-import { billsForMonth, entryTypeForBill, isAutoDaily, type BillInMonth } from "../lib/bills";
+import { billsForMonth, cycleDays, entryTypeForBill, isAutoDaily, isAutoPay, type BillInMonth } from "../lib/bills";
 import type { Account, Transaction } from "../lib/types";
 import { AccountSheet } from "../components/AccountSheet";
 import { NextMonths } from "../components/NextMonths";
@@ -327,6 +327,10 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
   const hiddenTotal = hidden.reduce((s, d) => s + d.left, 0);
   const paidTotal = paid.reduce((s, d) => s + (d.spent || d.amount), 0);
 
+  // Pays itself on its due date (logged by useAutoPayments), unless it was
+  // already overdue when that was turned on.
+  const autoPays = (item: BillInMonth) => isAutoPay(item.bill) && !item.overdue;
+
   const row = (item: BillInMonth) => (
     <li key={item.bill.id} className="flex items-center gap-3 py-2.5">
       <span className="min-w-0 flex-1">
@@ -336,8 +340,17 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
             ? `${rupees(item.bill.amount)} every day${
                 item.paid ? " · Paid" : isAutoDaily(item.bill) ? ` · auto from ${item.bill.accountName || "its account"}` : " · log at month end"
               }`
-            : item.paid ? "Paid" : item.overdue ? `Was due ${shortDate(item.due)}` : `Due ${ordinal(item.due.getDate())}`}
-          {item.bill.frequency !== "monthly" && item.bill.frequency !== "daily" && ` · ${item.bill.frequency}`}
+            : item.paid
+            ? "Paid"
+            : item.overdue
+            ? `Was due ${shortDate(item.due)}`
+            : item.bill.frequency === "days"
+            ? `Due ${shortDate(item.due)}`
+            : `Due ${ordinal(item.due.getDate())}`}
+          {item.bill.frequency === "days"
+            ? ` · every ${cycleDays(item.bill)} days`
+            : item.bill.frequency !== "monthly" && item.bill.frequency !== "daily" && ` · ${item.bill.frequency}`}
+          {!item.paid && autoPays(item) && ` · auto from ${item.bill.accountName || "its account"}`}
         </span>
         {!item.paid && item.spent > 0 && (
           <span className="block text-[13px] text-ink-3">
@@ -354,8 +367,8 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
         <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-income-bg px-3 text-[13px] font-medium text-income">
           <Check className="h-3.5 w-3.5" /> Paid
         </span>
-      ) : isAutoDaily(item.bill) ? (
-        // Logged by itself each day (see useDailyPayments), so nothing to tap.
+      ) : isAutoDaily(item.bill) || autoPays(item) ? (
+        // Logged by itself (see useDailyPayments / useAutoPayments), so nothing to tap.
         <span className="inline-flex h-8 shrink-0 items-center rounded-full bg-surface-2 px-3 text-[13px] font-medium text-ink-2">
           Auto
         </span>

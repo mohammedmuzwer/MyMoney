@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { runAutoTopUp, subscribeBillPayments, subscribeEntriesSince, subscribeMonthTransactions, syncDailyPayments } from "./transactions";
-import { billsForMonth, isAutoDaily } from "./bills";
+import { runAutoTopUp, subscribeBillPayments, subscribeEntriesSince, subscribeMonthTransactions, syncAutoPayments, syncDailyPayments } from "./transactions";
+import { billsForMonth, isAutoDaily, isAutoPay } from "./bills";
 import { activeTopUp, SPEED_DAYS, topUpOutlook, topUpsNeeded, type TopUpOutlook } from "./topUp";
 import { toDateInput, txnDate } from "./entries";
 import { loanSavedAt } from "./forecast";
@@ -32,17 +32,12 @@ export function useAutoTopUps() {
 
 /** The last daily-payment state brought up to date, so each change runs once. */
 let lastDailySync = "";
+/** Same for payments that pay themselves. */
+let lastAutoPaySync = "";
 
-/**
- * Keep daily payments (₹60 of gold every day) logged up to today: on opening
- * the app, when the payments change, and when the app comes back to the
- * front on a new day.
- */
-export function useDailyPayments() {
-  const loaded = useAppStore((s) => s.loaded);
-  const bills = useAppStore((s) => s.bills);
+/** Today's date ("2026-12-04"), updated when the app comes back to the front on a new day. */
+function useToday() {
   const [today, setToday] = useState(() => toDateInput(new Date()));
-
   useEffect(() => {
     const check = () => setToday(toDateInput(new Date()));
     document.addEventListener("visibilitychange", check);
@@ -52,6 +47,18 @@ export function useDailyPayments() {
       window.removeEventListener("focus", check);
     };
   }, []);
+  return today;
+}
+
+/**
+ * Keep daily payments (₹60 of gold every day) logged up to today: on opening
+ * the app, when the payments change, and when the app comes back to the
+ * front on a new day.
+ */
+export function useDailyPayments() {
+  const loaded = useAppStore((s) => s.loaded);
+  const bills = useAppStore((s) => s.bills);
+  const today = useToday();
 
   useEffect(() => {
     if (!loaded) return;
@@ -63,6 +70,30 @@ export function useDailyPayments() {
     syncDailyPayments(daily).catch((err) => {
       console.error("Daily payments couldn't be brought up to date", err);
       lastDailySync = "";
+    });
+  }, [loaded, bills, today]);
+}
+
+/**
+ * Log payments that pay themselves (a Jio auto-recharge every 90 days, a
+ * SIP's auto-debit) once their due date comes: on opening the app, when the
+ * payments change, and when it comes back to the front on a new day.
+ */
+export function useAutoPayments() {
+  const loaded = useAppStore((s) => s.loaded);
+  const bills = useAppStore((s) => s.bills);
+  const today = useToday();
+
+  useEffect(() => {
+    if (!loaded) return;
+    const auto = bills.filter((b) => isAutoPay(b) && b.isActive);
+    if (auto.length === 0) return;
+    const key = today + JSON.stringify(auto.map((b) => [b.id, b.amount, b.accountId, b.lastPaidDate, b.frequency, b.everyDays, b.dueDay, b.autoPaySince]));
+    if (key === lastAutoPaySync) return;
+    lastAutoPaySync = key;
+    syncAutoPayments(auto).catch((err) => {
+      console.error("Payments that pay themselves couldn't be logged", err);
+      lastAutoPaySync = "";
     });
   }, [loaded, bills, today]);
 }

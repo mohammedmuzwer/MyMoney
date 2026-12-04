@@ -33,8 +33,6 @@
         --mm-glow: rgba(19, 183, 68, 0.22);
         --mm-shadow: rgba(1, 2, 40, 0.42);
         --mm-edge: transparent;
-        --mm-text: #010228;
-        --mm-text-3: #7b786d;
         position: fixed;
         inset: 0;
         z-index: 100;
@@ -42,8 +40,7 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        padding-bottom: 6vh;
+        padding-bottom: 4vh;
         background: var(--mm-bg);
         transition: opacity 0.36s ease, visibility 0.36s;
       }
@@ -55,8 +52,6 @@
           --mm-glow: rgba(28, 251, 83, 0.26);
           --mm-shadow: rgba(28, 251, 83, 0.3);
           --mm-edge: rgba(28, 251, 83, 0.16);
-          --mm-text: #f3eee4;
-          --mm-text-3: #8f897d;
         }
       }
       .mm-splash__mark {
@@ -65,7 +60,6 @@
         place-items: center;
         width: 140px;
         height: 140px;
-        margin-bottom: 14px;
         transition: transform 0.36s ease;
       }
       .mm-splash__glow {
@@ -131,17 +125,6 @@
         transform: translateX(-120%);
         animation: mm-shine 2.6s ease-in-out 1.1s infinite;
       }
-      .mm-splash__word {
-        font: 800 26px/1.15 Manrope, system-ui, -apple-system, "Segoe UI", sans-serif;
-        letter-spacing: -0.02em;
-        color: var(--mm-text);
-        animation: mm-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.36s both;
-      }
-      .mm-splash__tag {
-        font: 500 13px/1.3 Manrope, system-ui, -apple-system, "Segoe UI", sans-serif;
-        color: var(--mm-text-3);
-        animation: mm-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.48s both;
-      }
       .mm-splash--out {
         opacity: 0;
         visibility: hidden;
@@ -190,10 +173,6 @@
         from { opacity: 0; }
         to { opacity: 1; }
       }
-      @keyframes mm-rise {
-        from { opacity: 0; transform: translateY(8px); }
-        to { opacity: 1; transform: none; }
-      }
       /* Reduce motion: the finished logo, with only a soft glow to show it's working. */
       @media (prefers-reduced-motion: reduce) {
         .mm-splash,
@@ -232,8 +211,6 @@
           <span class="mm-splash__shine"></span>
         </span>
       </div>
-      <div class="mm-splash__word">My Money</div>
-      <div class="mm-splash__tag">Your money, month by month.</div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

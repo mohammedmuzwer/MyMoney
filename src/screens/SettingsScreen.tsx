@@ -6,7 +6,8 @@ import { auth, googleProvider, signOutUser } from "../lib/firebase";
 import { useAppStore } from "../lib/store";
 import { DEFAULT_CATEGORIES, SWATCHES } from "../lib/categories";
 import { addCategory, addLabel, countLabelUses, deleteCategory, deleteLabel, updateLabel } from "../lib/labels";
-import { ordinal, rupees } from "../lib/format";
+import { ordinal, rupees, shortDate } from "../lib/format";
+import { cycleDays, monthlyEquivalent, nextCycleDate } from "../lib/bills";
 import type { Account, CategoryKind, IncomeSource, Label, UpcomingBill } from "../lib/types";
 import { AccountForm } from "./settings/AccountForm";
 import { ACCOUNT_TYPE_LABEL } from "../lib/format";
@@ -183,13 +184,23 @@ function IncomeSection() {
   );
 }
 
+/** "Monthly on the 5th", "Every 90 days · next 4 Mar". */
+const howOften = (b: UpcomingBill) => {
+  if (b.frequency === "daily") return "Every day";
+  if (b.frequency === "days") {
+    const next = nextCycleDate(b);
+    return `Every ${cycleDays(b)} days${next ? ` · next ${shortDate(next)}` : ""}`;
+  }
+  return `${b.frequency === "monthly" ? "Monthly" : b.frequency === "quarterly" ? "Quarterly" : "Yearly"} on the ${ordinal(b.dueDay)}`;
+};
+
 function RecurringSection() {
   const bills = useAppStore((s) => s.bills);
   const [editing, setEditing] = useState<{ item: UpcomingBill | null } | null>(null);
   const sorted = [...bills].sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.dueDay - b.dueDay);
   const monthly = bills
     .filter((b) => b.isActive)
-    .reduce((s, b) => s + (b.frequency === "daily" ? b.amount * 30 : b.frequency === "monthly" ? b.amount : b.frequency === "quarterly" ? b.amount / 3 : b.amount / 12), 0);
+    .reduce((s, b) => s + monthlyEquivalent(b), 0);
 
   return (
     <Card>
@@ -210,7 +221,8 @@ function RecurringSection() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] font-medium text-ink">{b.name}</span>
                   <span className="block truncate text-[13px] text-ink-3">
-                    {!b.isActive ? "Paused" : b.frequency === "daily" ? "Every day" : `${b.frequency === "monthly" ? "Monthly" : b.frequency === "quarterly" ? "Quarterly" : "Yearly"} on the ${ordinal(b.dueDay)}`}
+                    {!b.isActive ? "Paused" : howOften(b)}
+                    {b.isActive && b.autoPay && b.frequency !== "daily" ? " · pays itself" : ""}
                     {b.accountId && b.accountName ? ` · ${b.accountName}` : ""}
                   </span>
                 </span>

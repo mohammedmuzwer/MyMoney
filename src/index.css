@@ -6,7 +6,8 @@
  * My Money design tokens. Every colour in the app comes from here, through
  * the Tailwind theme (tailwind.config.js), so the look changes in one place.
  *
- * Two themes that follow the phone or laptop's light/dark setting:
+ * Two themes. They follow the phone or laptop's light/dark setting unless one
+ * is picked in Settings → Appearance (src/lib/theme.ts sets data-theme):
  *   light = ivory and emerald  (warm paper, deep emerald, a touch of gold)
  *   dark  = midnight and gold  (near-black, charcoal cards, gold highlights)
  *
@@ -79,67 +80,65 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b0d12;
-    --surface: #14171f;
-    --surface-2: #1b1f28;
-    --surface-3: #262a35;
-    --border: #232733;
-    --border-strong: #343a48;
+:root[data-theme='dark'] {
+  --bg: #0b0d12;
+  --surface: #14171f;
+  --surface-2: #1b1f28;
+  --surface-3: #262a35;
+  --border: #232733;
+  --border-strong: #343a48;
 
-    --text: #f3eee4;
-    --text-2: #bdb6a8;
-    --text-3: #8f897d;
+  --text: #f3eee4;
+  --text-2: #bdb6a8;
+  --text-3: #8f897d;
 
-    --primary: #d6b676;
-    --primary-hover: #e2c58a;
-    --on-primary: #16130b;
-    --accent: #d9ba7b;
-    --accent-bg: #2a2416;
+  --primary: #d6b676;
+  --primary-hover: #e2c58a;
+  --on-primary: #16130b;
+  --accent: #d9ba7b;
+  --accent-bg: #2a2416;
 
-    --income: #7fd0a6;
-    --income-bg: #142720;
-    --expense: #ef9b7d;
-    --expense-bg: #2c1b16;
-    --invest: #95b5e6;
-    --invest-bg: #162031;
-    --warning: #e7b763;
-    --warning-bg: #2a2213;
-    --danger: #f08b85;
-    --danger-bg: #2e1716;
+  --income: #7fd0a6;
+  --income-bg: #142720;
+  --expense: #ef9b7d;
+  --expense-bg: #2c1b16;
+  --invest: #95b5e6;
+  --invest-bg: #162031;
+  --warning: #e7b763;
+  --warning-bg: #2a2213;
+  --danger: #f08b85;
+  --danger-bg: #2e1716;
 
-    --hero-bg: linear-gradient(140deg, #1c202b 0%, #15181f 60%, #111319 100%);
-    --hero-border: #2d3140;
-    --on-hero: #f3eee4;
-    --on-hero-2: #9f988b;
-    --hero-2: rgba(255, 255, 255, 0.045);
-    --hero-track: rgba(255, 255, 255, 0.09);
-    --hero-gold: #d6b676;
-    --hero-spent: #ef9b7d;
-    --hero-invest: #95b5e6;
+  --hero-bg: linear-gradient(140deg, #1c202b 0%, #15181f 60%, #111319 100%);
+  --hero-border: #2d3140;
+  --on-hero: #f3eee4;
+  --on-hero-2: #9f988b;
+  --hero-2: rgba(255, 255, 255, 0.045);
+  --hero-track: rgba(255, 255, 255, 0.09);
+  --hero-gold: #d6b676;
+  --hero-spent: #ef9b7d;
+  --hero-invest: #95b5e6;
 
-    /* Gold on a midnight tile. */
-    --brand-tile-a: #252a39;
-    --brand-tile-b: #111319;
-    --brand-gold-a: #ecd39f;
-    --brand-gold-b: #c49f5c;
-    --brand-edge: rgba(214, 182, 118, 0.28);
+  /* Gold on a midnight tile. */
+  --brand-tile-a: #252a39;
+  --brand-tile-b: #111319;
+  --brand-gold-a: #ecd39f;
+  --brand-gold-b: #c49f5c;
+  --brand-edge: rgba(214, 182, 118, 0.28);
 
-    --flow-in: #3aa893;
-    --flow-out: #dc7c4e;
+  --flow-in: #3aa893;
+  --flow-out: #dc7c4e;
 
-    --focus: #d6b676;
-    --focus-ring: rgba(214, 182, 118, 0.2);
-    --overlay: rgba(0, 0, 0, 0.6);
-    --nav-bg: rgba(14, 16, 22, 0.86);
-    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.6);
-    --shadow-hero: 0 20px 44px -20px rgba(0, 0, 0, 0.8);
-    --shadow-sheet: 0 -12px 40px rgba(0, 0, 0, 0.5);
-    --shadow-dialog: 0 28px 70px rgba(0, 0, 0, 0.6);
+  --focus: #d6b676;
+  --focus-ring: rgba(214, 182, 118, 0.2);
+  --overlay: rgba(0, 0, 0, 0.6);
+  --nav-bg: rgba(14, 16, 22, 0.86);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+  --shadow-hero: 0 20px 44px -20px rgba(0, 0, 0, 0.8);
+  --shadow-sheet: 0 -12px 40px rgba(0, 0, 0, 0.5);
+  --shadow-dialog: 0 28px 70px rgba(0, 0, 0, 0.6);
 
-    color-scheme: dark;
-  }
+  color-scheme: dark;
 }
 
 @layer base {

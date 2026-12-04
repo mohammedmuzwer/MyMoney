@@ -5,8 +5,22 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f6f2ea" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0c0e13" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f2ea" />
+    <script>
+      // Light or dark before anything draws: the choice saved on this device
+      // (Settings → Appearance), else the device's own setting. The app keeps
+      // it up to date after this (src/lib/theme.ts, same "mm-theme" key).
+      (function () {
+        var choice = null;
+        try {
+          choice = localStorage.getItem("mm-theme");
+        } catch (e) {}
+        var dark = choice === "dark" || (choice !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#0b0d12" : "#f6f2ea");
+        document.querySelector('meta[name="color-scheme"]').setAttribute("content", dark ? "dark" : "light");
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -47,20 +61,18 @@
         background: var(--mm-bg);
         transition: opacity 0.36s ease, visibility 0.36s;
       }
-      @media (prefers-color-scheme: dark) {
-        .mm-splash {
-          /* Dark: gold MM on a midnight tile. */
-          --mm-bg: #0b0d12;
-          --mm-tile-a: #252a39;
-          --mm-tile-b: #111319;
-          --mm-gold-a: #ecd39f;
-          --mm-gold-b: #c49f5c;
-          --mm-ring: #d9ba7b;
-          --mm-track: rgba(214, 182, 118, 0.12);
-          --mm-glow: rgba(214, 182, 118, 0.22);
-          --mm-shadow: rgba(0, 0, 0, 0.55);
-          --mm-edge: rgba(214, 182, 118, 0.2);
-        }
+      :root[data-theme="dark"] .mm-splash {
+        /* Dark: gold MM on a midnight tile. */
+        --mm-bg: #0b0d12;
+        --mm-tile-a: #252a39;
+        --mm-tile-b: #111319;
+        --mm-gold-a: #ecd39f;
+        --mm-gold-b: #c49f5c;
+        --mm-ring: #d9ba7b;
+        --mm-track: rgba(214, 182, 118, 0.12);
+        --mm-glow: rgba(214, 182, 118, 0.22);
+        --mm-shadow: rgba(0, 0, 0, 0.55);
+        --mm-edge: rgba(214, 182, 118, 0.2);
       }
       .mm-splash__mark {
         position: relative;

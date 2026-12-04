@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { linkWithPopup } from "firebase/auth";
-import { Plus, X, LogOut, CalendarClock, Tag, Briefcase } from "lucide-react";
+import { Plus, X, LogOut, CalendarClock, Tag, Briefcase, Monitor, Sun, Moon } from "lucide-react";
 import { auth, googleProvider, signOutUser } from "../lib/firebase";
 import { useAppStore } from "../lib/store";
 import { DEFAULT_CATEGORIES, SWATCHES } from "../lib/categories";
 import { addCategory, addLabel, countLabelUses, deleteCategory, deleteLabel, updateLabel } from "../lib/labels";
 import { ordinal, rupees, shortDate } from "../lib/format";
 import { cycleDays, monthlyEquivalent, nextCycleDate } from "../lib/bills";
+import { useTheme, type ThemeChoice } from "../lib/theme";
 import type { Account, CategoryKind, IncomeSource, Label, UpcomingBill } from "../lib/types";
 import { AccountForm } from "./settings/AccountForm";
 import { ACCOUNT_TYPE_LABEL } from "../lib/format";
@@ -36,6 +37,7 @@ export default function SettingsScreen() {
           <RecurringSection />
         </div>
         <div className="flex flex-col gap-4">
+          <AppearanceSection />
           <CategoriesSection />
           <LabelsSection />
           <BackupSection />
@@ -43,6 +45,25 @@ export default function SettingsScreen() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Light, dark, or whatever this phone or computer is set to. Saved on this device. */
+function AppearanceSection() {
+  const { choice, dark, setChoice } = useTheme();
+  const options: { value: ThemeChoice; label: React.ReactNode }[] = [
+    { value: "system", label: <span className="inline-flex items-center justify-center gap-1.5"><Monitor className="h-4 w-4" aria-hidden="true" />Auto</span> },
+    { value: "light", label: <span className="inline-flex items-center justify-center gap-1.5"><Sun className="h-4 w-4" aria-hidden="true" />Light</span> },
+    { value: "dark", label: <span className="inline-flex items-center justify-center gap-1.5"><Moon className="h-4 w-4" aria-hidden="true" />Dark</span> },
+  ];
+  return (
+    <Card>
+      <CardHeader
+        title="Appearance"
+        sub={choice === "system" ? `Auto: follows this device, ${dark ? "dark" : "light"} now` : "Saved on this device"}
+      />
+      <Segmented options={options} value={choice} onChange={setChoice} />
+    </Card>
   );
 }
 

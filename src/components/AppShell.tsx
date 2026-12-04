@@ -1,8 +1,9 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { CalendarDays, ListChecks, PieChart, Settings, Plus } from "lucide-react";
+import { CalendarDays, ListChecks, PieChart, Settings, Plus, Sun, Moon } from "lucide-react";
 import { useAppStore } from "../lib/store";
 import { useAutoPayments, useAutoTopUps, useDailyPayments } from "../lib/hooks";
-import { Button } from "./ui";
+import { Button, IconButton } from "./ui";
+import { useTheme } from "../lib/theme";
 import { cx } from "./styles";
 import EntryForm from "./EntryForm";
 import { BrandMark } from "./BrandMark";
@@ -23,6 +24,16 @@ export function Logo() {
   );
 }
 
+/** Sun / moon: flips between light and dark (Settings → Appearance has Auto too). */
+function ThemeSwitch() {
+  const { dark, setChoice } = useTheme();
+  return (
+    <IconButton label={dark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => setChoice(dark ? "light" : "dark")}>
+      {dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+    </IconButton>
+  );
+}
+
 /**
  * App frame: a sidebar on laptops, a bottom tab bar on phones, and the
  * entry form, which any screen can open.
@@ -37,8 +48,9 @@ export default function AppShell() {
     <div className="min-h-screen">
       {/* Laptop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-line bg-surface px-4 py-6 lg:flex">
-        <div className="px-2 pb-8">
+        <div className="flex items-center justify-between gap-2 pb-8 pl-2">
           <Logo />
+          <ThemeSwitch />
         </div>
         <nav className="flex flex-col gap-1" aria-label="Main">
           {NAV.map(({ to, label, icon: Icon }) => (

@@ -12,8 +12,8 @@ import {
 import { useAppStore } from "./lib/store";
 import { startSync } from "./lib/sync";
 import { migrateWalletAndVault } from "./lib/migrate";
+import { hideSplash, showSplash } from "./lib/splash";
 import AppShell from "./components/AppShell";
-import { Spinner } from "./components/ui";
 import WelcomeScreen from "./screens/WelcomeScreen";
 import MonthScreen from "./screens/MonthScreen";
 import EntriesScreen from "./screens/EntriesScreen";
@@ -22,8 +22,15 @@ import SettingsScreen from "./screens/SettingsScreen";
 
 type Status = "loading" | "signed-out" | "ready";
 
+/** On a very slow connection, show the app (with its own spinners) after this. */
+const SPLASH_GIVE_UP_MS = 10_000;
+
 export default function App() {
   const [status, setStatus] = useState<Status>("loading");
+  const loaded = useAppStore((s) => s.loaded);
+  const uid = useAppStore((s) => s.user?.uid ?? null);
+  // The login whose data took too long, so the splash stopped waiting for it.
+  const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
 
   // Sign-in state drives everything: on sign-in, keep the store in step with
   // Firestore, and move any old wallet/vault data into accounts (once).
@@ -76,13 +83,21 @@ export default function App() {
     };
   }, []);
 
-  if (status === "loading") {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Spinner label="Loading your money" />
-      </div>
-    );
-  }
+  // The opening animation (in index.html) stays up until there's something to
+  // show: the welcome screen, or your data. The app draws underneath it, so
+  // it fades straight into the finished screen.
+  const waiting = status === "loading" || (status === "ready" && !loaded && gaveUpOn !== uid);
+  useEffect(() => {
+    if (waiting) showSplash();
+    else hideSplash();
+  }, [waiting]);
+  useEffect(() => {
+    if (!waiting || status !== "ready" || !uid) return;
+    const t = window.setTimeout(() => setGaveUpOn(uid), SPLASH_GIVE_UP_MS);
+    return () => window.clearTimeout(t);
+  }, [waiting, status, uid]);
+
+  if (status === "loading") return null;
   if (status === "signed-out") return <WelcomeScreen />;
 
   return (

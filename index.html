@@ -14,9 +14,224 @@
       href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Manrope:wght@400;500;600;700&display=swap"
     />
     <title>My Money</title>
+    <!--
+      Opening animation: the ₹ tile pops in, the ₹ draws itself, and a ring
+      orbits while the app loads. It's here, not in the app's code, so it shows
+      the moment the page opens; the app fades it out once your data is ready,
+      and brings it back after you sign in (src/lib/splash.ts).
+      Colours match the tokens in src/index.css.
+    -->
+    <style>
+      .mm-splash {
+        --mm-bg: #f6f2ea;
+        --mm-tile-a: #1a5a45;
+        --mm-tile-b: #0b3227;
+        --mm-glyph: #f7f3ea;
+        --mm-ring: #0f5a43;
+        --mm-glow: rgba(15, 90, 67, 0.3);
+        --mm-text: #1a1e1b;
+        --mm-text-3: #7b786d;
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding-bottom: 6vh;
+        background: var(--mm-bg);
+        transition: opacity 0.36s ease, visibility 0.36s;
+      }
+      @media (prefers-color-scheme: dark) {
+        .mm-splash {
+          --mm-bg: #0b0d12;
+          --mm-tile-a: #ead19b;
+          --mm-tile-b: #b48d54;
+          --mm-glyph: #16130b;
+          --mm-ring: #d9ba7b;
+          --mm-glow: rgba(214, 182, 118, 0.3);
+          --mm-text: #f3eee4;
+          --mm-text-3: #8f897d;
+        }
+      }
+      .mm-splash__mark {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 136px;
+        height: 136px;
+        margin-bottom: 14px;
+        transition: transform 0.36s ease;
+      }
+      .mm-splash__glow {
+        position: absolute;
+        inset: 14px;
+        border-radius: 50%;
+        background: radial-gradient(circle, var(--mm-glow) 0%, transparent 68%);
+        animation: mm-glow 2.6s ease-in-out 0.9s infinite;
+      }
+      .mm-splash__ring {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        animation: mm-spin 1.5s linear infinite, mm-fade 0.5s ease-out 0.4s both;
+      }
+      .mm-splash__ring circle {
+        fill: none;
+        stroke: var(--mm-ring);
+        stroke-width: 2.4;
+        stroke-linecap: round;
+      }
+      .mm-splash__ring .mm-track {
+        opacity: 0.12;
+      }
+      .mm-splash__ring .mm-arc {
+        stroke-dasharray: 0.2 0.8;
+      }
+      .mm-splash__tile {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 76px;
+        height: 76px;
+        overflow: hidden;
+        border-radius: 24px;
+        background: linear-gradient(140deg, var(--mm-tile-a), var(--mm-tile-b));
+        box-shadow: 0 16px 32px -14px var(--mm-glow), 0 2px 6px rgba(0, 0, 0, 0.08);
+        animation: mm-pop 0.46s cubic-bezier(0.2, 0.9, 0.25, 1.15) both, mm-breathe 2.6s ease-in-out 1s infinite;
+      }
+      .mm-splash__rupee {
+        width: 40px;
+        height: 40px;
+        fill: none;
+        stroke: var(--mm-glyph);
+        stroke-width: 2.1;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .mm-splash__rupee path {
+        stroke-dasharray: 1;
+        stroke-dashoffset: 1;
+        animation: mm-draw 0.26s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+      }
+      .mm-splash__rupee path:nth-child(1) {
+        animation-delay: 0.16s;
+      }
+      .mm-splash__rupee path:nth-child(2) {
+        animation-delay: 0.27s;
+      }
+      .mm-splash__rupee path:nth-child(3) {
+        animation-duration: 0.44s;
+        animation-delay: 0.38s;
+      }
+      .mm-splash__shine {
+        position: absolute;
+        inset: -30%;
+        background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.34) 50%, transparent 62%);
+        transform: translateX(-120%);
+        animation: mm-shine 2.6s ease-in-out 1s infinite;
+      }
+      .mm-splash__word {
+        font-family: Fraunces, Georgia, "Times New Roman", serif;
+        font-size: 26px;
+        line-height: 1.15;
+        letter-spacing: -0.01em;
+        color: var(--mm-text);
+        animation: mm-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.32s both;
+      }
+      .mm-splash__tag {
+        font: 500 13px/1.3 Manrope, system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: var(--mm-text-3);
+        animation: mm-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.44s both;
+      }
+      .mm-splash--out {
+        opacity: 0;
+        visibility: hidden;
+      }
+      .mm-splash--gone {
+        display: none;
+      }
+      .mm-splash--out .mm-splash__mark {
+        transform: scale(1.08);
+      }
+      @keyframes mm-pop {
+        0% { opacity: 0; transform: scale(0.5) rotate(-10deg); }
+        60% { opacity: 1; transform: scale(1.07) rotate(2deg); }
+        100% { opacity: 1; transform: none; }
+      }
+      @keyframes mm-draw {
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes mm-shine {
+        0% { transform: translateX(-120%); }
+        35%, 100% { transform: translateX(120%); }
+      }
+      @keyframes mm-breathe {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.035); }
+      }
+      @keyframes mm-glow {
+        0%, 100% { opacity: 0.55; transform: scale(0.92); }
+        50% { opacity: 1; transform: scale(1.08); }
+      }
+      @keyframes mm-soft {
+        0%, 100% { opacity: 0.45; }
+        50% { opacity: 1; }
+      }
+      @keyframes mm-spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes mm-fade {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      @keyframes mm-rise {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: none; }
+      }
+      /* Reduce motion: the finished logo, with only a soft glow to show it's working. */
+      @media (prefers-reduced-motion: reduce) {
+        .mm-splash,
+        .mm-splash * {
+          animation: none !important;
+          transition: none !important;
+        }
+        .mm-splash__rupee path {
+          stroke-dashoffset: 0;
+        }
+        .mm-splash__ring,
+        .mm-splash__shine {
+          display: none;
+        }
+        .mm-splash .mm-splash__glow {
+          animation: mm-soft 2.4s ease-in-out infinite !important;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="splash" class="mm-splash" role="status" aria-label="Loading My Money">
+      <div class="mm-splash__mark">
+        <span class="mm-splash__glow"></span>
+        <svg class="mm-splash__ring" viewBox="0 0 100 100" aria-hidden="true">
+          <circle class="mm-track" cx="50" cy="50" r="47" />
+          <circle class="mm-arc" cx="50" cy="50" r="47" pathLength="1" />
+        </svg>
+        <span class="mm-splash__tile">
+          <svg class="mm-splash__rupee" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 3h12" pathLength="1" />
+            <path d="M6 8h12" pathLength="1" />
+            <path d="M9 3c6.667 0 6.667 10 0 10H6l8.5 8" pathLength="1" />
+          </svg>
+          <span class="mm-splash__shine"></span>
+        </span>
+      </div>
+      <div class="mm-splash__word">My Money</div>
+      <div class="mm-splash__tag">Your money, month by month.</div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

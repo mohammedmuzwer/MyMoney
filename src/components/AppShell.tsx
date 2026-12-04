@@ -77,11 +77,13 @@ export default function AppShell() {
         </Button>
       </aside>
 
-      <main className="pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-14 lg:pl-64">
-        <div className="mx-auto w-full max-w-5xl px-4 pt-5 sm:px-6 lg:px-10 lg:pt-9">
-          <Outlet />
-        </div>
-      </main>
+      <PullToRefresh>
+        <main className="pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-14 lg:pl-64">
+          <div className="mx-auto w-full max-w-5xl px-4 pt-5 sm:px-6 lg:px-10 lg:pt-9">
+            <Outlet />
+          </div>
+        </main>
+      </PullToRefresh>
 
       {/* Phone: bottom tabs, with Add in the middle so it never covers the page */}
       <nav
@@ -130,7 +132,6 @@ export default function AppShell() {
       </nav>
 
       <EntryForm />
-      <PullToRefresh />
     </div>
   );
 }

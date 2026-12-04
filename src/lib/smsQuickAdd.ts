@@ -57,6 +57,8 @@ const BANK_NAMES: [RegExp, string[]][] = [
 function namesOf(a: Account, withBank: boolean): string[] {
   const own = squash(a.name);
   const names = new Set([own]);
+  // Banks write "trf to PhonePe" for a top-up of the PhonePe Wallet.
+  if (a.type === "wallet") names.add(own.replace(/wallet$/, ""));
   if (withBank) for (const [re, list] of BANK_NAMES) if (re.test(own)) list.forEach((n) => names.add(n));
   return [...names].filter((n) => n.length >= 3);
 }
@@ -78,7 +80,10 @@ const NOT_PAYMENT = /(bal|balance|limit|avl|available|outstanding|due|min)\W*\w*
 const BALANCE = new RegExp(String.raw`\bbal(?:ance)?\b\W{0,4}(?:is\W+)?(?:rs\.?|inr|₹)\s*${MONEY}`, "i");
 
 const OUT_WORDS = /\b(debited|debit|spent|withdrawn|paid|sent|purchased?|charged|deducted|transferred|txn of|transaction of)\b/i;
-const IN_WORDS = /\b(credited|credit(?!\s*card)|received|deposited|refund(?:ed)?|cashback|reversed|reversal)\b/i;
+// Not a bare "top-up": wallet messages end with "To top-up click…".
+const IN_WORDS =
+  /\b(credited|credit(?!\s*card)|received|deposited|refund(?:ed)?|cashback|reversed|reversal|added|loaded|topped up|top-?\s?up of|top-?\s?up (?:is |was )?successful)\b/i;
+const NOT_TOP_UP = /cashback|refund|reversal|reversed/i;
 
 function readAmount(text: string): number | null {
   for (const m of text.matchAll(AMOUNTS)) {
@@ -182,13 +187,15 @@ function readBalance(text: string): number | undefined {
 
 /**
  * Does the app's balance agree with the one in the message, once this entry
- * is saved (or as it is, when the entry is already in)? A sentence either way.
+ * is saved (or as it is, when it's already counted)? When the app logs it by
+ * itself (an auto top-up), it may not have yet, so only a match is said.
  */
-function balanceCheck(account: Account | undefined, p: SmsPayment, alreadyIn: boolean): string {
+function balanceCheck(account: Account | undefined, p: SmsPayment, counted: Counted["by"] | null): string {
   if (!account || account.type === "credit" || p.balance === undefined) return "";
-  const after = Math.round((account.balance + (alreadyIn ? 0 : p.direction === "out" ? -p.amount : p.amount)) * 100) / 100;
-  const shows = alreadyIn ? `${account.name} already shows` : `after saving, ${account.name} shows`;
+  const after = Math.round((account.balance + (counted ? 0 : p.direction === "out" ? -p.amount : p.amount)) * 100) / 100;
+  const shows = counted ? `${account.name} already shows` : `after saving, ${account.name} shows`;
   if (sameMoney(after, p.balance)) return `${shows.charAt(0).toUpperCase()}${shows.slice(1)} ${exactRupees(after)}, the same as the message.`;
+  if (counted === "app") return "";
   const gap = exactRupees(Math.abs(after - p.balance));
   return `The message says ${exactRupees(p.balance)} is left, but ${shows} ${exactRupees(after)} (${gap} ${after > p.balance ? "more" : "less"}). An entry may be missing or counted twice.`;
 }
@@ -222,9 +229,11 @@ const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.005;
 /**
  * Is this payment already in the app? The same amount on the same account
  * a day either side, or something the app logs by itself: a daily SIP, a
- * payment that pays itself, a wallet top-up. Says what, or null.
+ * payment that pays itself, a wallet top-up. Says what, and whether it's an
+ * entry you've added or something the app logs; null if neither.
  */
-export function alreadyCounted(preset: EntryPreset, { accounts, bills, entries, now = new Date() }: Context): string | null {
+export type Counted = { text: string; by: "entry" | "app" };
+export function alreadyCounted(preset: EntryPreset, { accounts, bills, entries, now = new Date() }: Context): Counted | null {
   const { amount, accountId, toAccountId } = preset;
   if (!amount || !accountId) return null;
   const day = preset.date ? new Date(`${preset.date}T12:00:00`) : now;
@@ -235,17 +244,18 @@ export function alreadyCounted(preset: EntryPreset, { accounts, bills, entries, 
       (mine.includes(e.accountId ?? "") || mine.includes(e.toAccountId ?? "")) &&
       near(txnDate(e), day, 1),
   );
-  if (twin) return `Already in: ${twin.note || twin.category} ${exactRupees(twin.amount)} on ${shortDate(txnDate(twin))}.`;
+  if (twin) return { by: "entry", text: `Already in: ${twin.note || twin.category} ${exactRupees(twin.amount)} on ${shortDate(txnDate(twin))}.` };
   const bill = bills.find((b) => b.isActive && b.accountId === accountId && sameMoney(b.amount, amount) && (isAutoDaily(b) || isAutoPay(b)));
   if (bill) {
-    return isAutoDaily(bill)
+    const text = isAutoDaily(bill)
       ? `${bill.name} (${exactRupees(bill.amount)} a day) is already counted by the app every day.`
       : `${bill.name} pays itself: the app logs it on its due date.`;
+    return { by: "app", text };
   }
   const wallet = toAccountId ? accounts.find((a) => a.id === toAccountId) : undefined;
   const rule = wallet ? activeTopUp(wallet) : null;
   if (rule && rule.fromAccountId === accountId && sameMoney(rule.amount, amount))
-    return `Top-ups of ${wallet!.name} are logged by the app as they happen.`;
+    return { by: "app", text: `Top-ups of ${wallet!.name} are logged by the app as they happen.` };
   return null;
 }
 
@@ -266,7 +276,7 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
   const sms = params.get("sms");
   let preset: EntryPreset;
   let from: string;
-  let check: ((alreadyIn: boolean) => string) | null = null;
+  let check: ((counted: Counted["by"] | null) => string) | null = null;
 
   if (sms) {
     const read = readBankSms(sms, accounts, params.get("from") ?? "", ctx.now);
@@ -284,7 +294,7 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
     const other = accounts.find((a) => a.id === p.otherAccountId);
     const cash = accounts.find((a) => a.type === "cash");
     from = account?.name ?? "";
-    check = (alreadyIn) => balanceCheck(account, p, alreadyIn);
+    check = (counted) => balanceCheck(account, p, counted);
     const base = { amount: p.amount, date: p.date };
     if (p.direction === "out" && other) {
       // From your account into another of yours: a wallet top-up, paying the card bill.
@@ -294,6 +304,10 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
     } else if (p.direction === "in" && account?.type === "credit") {
       // Money into a credit card is a bill payment, usually from the main account.
       preset = { ...base, mode: "transfer", accountId: (other ?? primaryOf(accounts))?.id, toAccountId: account.id };
+    } else if (p.direction === "in" && account?.type === "wallet" && !NOT_TOP_UP.test(sms)) {
+      // Money into a wallet (not cashback) is a top-up: from the auto top-up's account, or your main one.
+      const from = other ?? accounts.find((a) => a.id === activeTopUp(account)?.fromAccountId) ?? primaryOf(accounts);
+      preset = { ...base, mode: "transfer", accountId: from?.id, toAccountId: account.id };
     } else if (p.direction === "in" && other) {
       preset = { ...base, mode: "transfer", accountId: other.id, toAccountId: account?.id };
     } else if (p.direction === "in") {
@@ -323,9 +337,9 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
   const twin = alreadyCounted(clean, ctx);
   const text = [
     twin
-      ? `${twin} Save only if this is a separate payment.`
+      ? `${twin.text} Save only if this is a separate payment.`
       : `Filled in from your ${from ? `${from} ` : ""}message. Check it, pick the category and save.`,
-    check?.(!!twin) ?? "",
+    check?.(twin?.by ?? null) ?? "",
   ]
     .filter(Boolean)
     .join(" ");

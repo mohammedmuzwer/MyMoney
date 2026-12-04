@@ -63,7 +63,7 @@ const readNow = (ref: DocumentReference) => getDocFromCache(ref).catch(() => get
  * forms close straight away instead of waiting for the server to confirm.
  * If the server turns it down, it's undone on screen; say so.
  */
-const inBackground = (write: Promise<unknown>, what: string) => {
+export const inBackground = (write: Promise<unknown>, what: string) => {
   write.catch((err) => {
     console.error(`${what} couldn't be saved`, err);
     window.alert(`${what} couldn't be saved. Check it and try again.`);

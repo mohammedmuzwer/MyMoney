@@ -259,6 +259,15 @@ export interface CustomCategory {
   createdAt: string;
 }
 
+/** A monthly spending limit for one category: "Food, ₹6,000 a month". */
+export interface Budget {
+  id: string;
+  /** The category's name, as entries carry it. */
+  category: string;
+  amount: number;
+  createdAt: string;
+}
+
 export interface Insurance {
   id: string;
   name: string;

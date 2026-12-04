@@ -15,6 +15,7 @@ export const BACKUP_VERSION = 1;
 export const BACKUP_COLLECTIONS = [
   "meta",
   "categories",
+  "budgets",
   "labels",
   "goals",
   "incomeSources",
@@ -149,6 +150,7 @@ export const COUNT_LABELS: [BackupCollection, string, string][] = [
   ["goals", "goal", "goals"],
   ["labels", "label", "labels"],
   ["categories", "own category", "own categories"],
+  ["budgets", "budget", "budgets"],
 ];
 
 /** "6 accounts, 123 entries, …" — only the collections that have something. */

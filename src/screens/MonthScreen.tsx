@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ChevronDown } from "lucide-react";
+import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ChevronDown, Plus } from "lucide-react";
 import { useAppStore, isCurrentMonth } from "../lib/store";
 import { useMonthEntries, useTopUpOutlooks } from "../lib/hooks";
 import { TopUpChanceLine } from "../components/TopUpChance";
@@ -10,7 +10,9 @@ import type { Account, Transaction } from "../lib/types";
 import { AccountSheet } from "../components/AccountSheet";
 import { NextMonths } from "../components/NextMonths";
 import { markBillPaid } from "../lib/transactions";
-import { lookupCategory } from "../lib/categories";
+import { categoriesFor, lookupCategory } from "../lib/categories";
+import { budgetFor, daysLeftInMonth, spendingRows, type SpendingRow } from "../lib/budgetMath";
+import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
 import { cardLimitLeft, netWorthParts } from "../lib/wealth";
 import { exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
 import { MonthSwitcher, EntryList } from "../components/entries";
@@ -193,42 +195,127 @@ function Stat({ label, value, dot }: { label: string; value: number; dot: string
   );
 }
 
+/**
+ * Spending by category, biggest first. A category with a budget shows what's
+ * left of it (amber from 85%, red when over); tap any category to set one.
+ */
 function WhereItWent({ summary }: { summary: ReturnType<typeof summarize> }) {
   const custom = useAppStore((s) => s.categories);
-  const rows = summary.spentBy;
-  const top = rows.slice(0, 6);
-  const rest = rows.slice(6).reduce((s, r) => s + r.amount, 0);
-  const max = Math.max(...rows.map((r) => r.amount), 1);
+  const budgets = useAppStore((s) => s.budgets);
+  const month = useAppStore((s) => s.month);
+  const [editing, setEditing] = useState<BudgetTarget>(null);
+  const { rows, rest } = spendingRows(summary.spentBy, budgets);
+  // Bars without a budget compare with each other; a budget's bar fills towards its limit.
+  const max = Math.max(...rows.filter((r) => !r.line).map((r) => r.amount), rest, 1);
+  const daysLeft = daysLeftInMonth(month.year, month.month);
+  const monthName = monthLabel(month.year, month.month).split(" ")[0];
+  const canAdd = categoriesFor("expense", custom).some((c) => !budgetFor(budgets, c.name));
+
   return (
     <Card>
-      <CardHeader title="Where it went" sub={summary.spent > 0 ? `${rupees(summary.spent)} spent` : undefined} />
-      {rows.length === 0 ? (
+      <CardHeader
+        title="Where it went"
+        sub={summary.spent > 0 ? `${rupees(summary.spent)} spent` : undefined}
+        action={
+          canAdd ? (
+            <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setEditing({ category: null })}>
+              Budget
+            </Button>
+          ) : undefined
+        }
+      />
+      {rows.length === 0 && rest === 0 ? (
         <p className="py-6 text-center text-sm text-ink-3">No spending logged.</p>
       ) : (
-        <ul className="flex flex-col gap-3">
-          {[...top, ...(rest > 0 ? [{ name: "Everything else", amount: rest }] : [])].map((r) => {
-            const look = lookupCategory("expense", r.name, custom);
-            return (
-              <li key={r.name}>
-                <div className="mb-1 flex items-center justify-between gap-2 text-sm">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true">{r.name === "Everything else" ? "•" : look.emoji}</span>
-                    <span className="truncate text-ink">{r.name}</span>
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <span className="text-[12px] text-ink-3">{pct(r.amount, summary.spent)}%</span>
-                    <Money value={r.amount} className="font-medium" />
-                  </span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-                  <div className="h-full rounded-full" style={{ width: `${(r.amount / max) * 100}%`, background: look.color }} />
-                </div>
-              </li>
-            );
-          })}
+        <ul className="-mx-2 flex flex-col gap-0.5">
+          {rows.map((r) => (
+            <SpendingItem key={r.name} row={r} max={max} total={summary.spent} daysLeft={daysLeft} onOpen={() => setEditing({ category: r.name })} />
+          ))}
+          {rest > 0 && (
+            <li className="px-2 py-1.5">
+              <div className="mb-1 flex items-center justify-between gap-2 text-sm">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span aria-hidden="true">•</span>
+                  <span className="truncate text-ink">Everything else</span>
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="text-[12px] text-ink-3">{pct(rest, summary.spent)}%</span>
+                  <Money value={rest} className="font-medium" />
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+                <div className="h-full rounded-full bg-ink-3" style={{ width: `${(rest / max) * 100}%` }} />
+              </div>
+            </li>
+          )}
         </ul>
       )}
+      {budgets.length === 0 && rows.length > 0 && (
+        <p className="mt-3 text-[13px] text-ink-3">Tap a category to give it a monthly budget.</p>
+      )}
+      <BudgetSheet target={editing} spentBy={summary.spentBy} monthName={monthName} onClose={() => setEditing(null)} />
     </Card>
+  );
+}
+
+function SpendingItem({
+  row,
+  max,
+  total,
+  daysLeft,
+  onOpen,
+}: {
+  row: SpendingRow;
+  max: number;
+  total: number;
+  daysLeft: number | null;
+  onOpen: () => void;
+}) {
+  const custom = useAppStore((s) => s.categories);
+  const look = lookupCategory("expense", row.name, custom);
+  const line = row.line;
+  const width = line ? Math.min(100, (row.amount / line.limit) * 100) : (row.amount / max) * 100;
+  const status = !line
+    ? null
+    : line.status === "over"
+      ? `${rupees(-line.left)} over the ${rupees(line.limit)} budget`
+      : `${rupees(line.left)} left of ${rupees(line.limit)}${daysLeft ? ` · ${daysLeft} ${daysLeft === 1 ? "day" : "days"} to go` : ""}`;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={line ? `${row.name}: ${status}. Change the budget` : `${row.name}: ${rupees(row.amount)}. Set a budget`}
+        className="block w-full rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-2"
+      >
+        <span className="mb-1 flex items-center justify-between gap-2 text-sm">
+          <span className="flex min-w-0 items-center gap-2">
+            <span aria-hidden="true">{look.emoji}</span>
+            <span className="truncate text-ink">{row.name}</span>
+          </span>
+          <span className="flex items-center gap-2">
+            {!line && <span className="text-[12px] text-ink-3">{pct(row.amount, total)}%</span>}
+            <Money value={row.amount} className="font-medium" />
+          </span>
+        </span>
+        <span className="block h-1.5 overflow-hidden rounded-full bg-surface-2">
+          <span
+            className={cx("block h-full rounded-full", line?.status === "over" && "bg-danger", line?.status === "near" && "bg-warning")}
+            style={{ width: `${width}%`, background: !line || line.status === "ok" ? look.color : undefined }}
+          />
+        </span>
+        {status && (
+          <span
+            className={cx(
+              "mt-1 block text-[12px]",
+              line?.status === "over" ? "font-semibold text-danger" : line?.status === "near" ? "font-semibold text-warning" : "text-ink-3",
+            )}
+          >
+            {status}
+          </span>
+        )}
+      </button>
+    </li>
   );
 }
 

@@ -265,6 +265,16 @@ function EntryFormBody({
 
   return (
     <div>
+      {preset?.notice && (
+        <p
+          className={cx(
+            "mb-4 rounded-xl px-3 py-2 text-[13px] leading-snug",
+            preset.notice.tone === "warn" ? "bg-expense-bg text-expense" : "bg-invest-bg text-invest",
+          )}
+        >
+          {preset.notice.text}
+        </p>
+      )}
       <div className="mb-4">
         <Segmented options={MODES} value={mode} onChange={setMode} size="sm" />
       </div>

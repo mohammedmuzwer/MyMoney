@@ -16,6 +16,7 @@ import { cardLimitText } from "../lib/wealthMath";
 import { BillForm } from "./settings/BillForm";
 import { IncomeForm } from "./settings/IncomeForm";
 import { BackupSection } from "./settings/BackupSection";
+import { QuickAddSection } from "./settings/QuickAddSection";
 import { Button, Card, CardHeader, ColorPicker, EmptyState, ErrorNote, Field, FormFooter, Money, PageHeader, Segmented, Sheet, TextInput } from "../components/ui";
 import { cx } from "../components/styles";
 
@@ -38,6 +39,7 @@ export default function SettingsScreen() {
         </div>
         <div className="flex flex-col gap-4">
           <AppearanceSection />
+          <QuickAddSection />
           <CategoriesSection />
           <LabelsSection />
           <BackupSection />

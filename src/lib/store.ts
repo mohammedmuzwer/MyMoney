@@ -25,6 +25,8 @@ export type EntryPreset = {
   note?: string;
   /** YYYY-MM-DD */
   date?: string;
+  /** A line shown above the form, e.g. "Filled in from your SBI message." */
+  notice?: { tone: "info" | "warn"; text: string };
 };
 
 export type SessionUser = {

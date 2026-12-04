@@ -386,7 +386,15 @@ function InsuranceCard({ policies, onEdit }: { policies: Insurance[]; onEdit: (i
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] font-medium text-ink">{p.name}</span>
                   <span className="block truncate text-[13px] text-ink-3">
-                    {[p.provider, p.coverAmount ? `${compactRupees(p.coverAmount)} cover` : null].filter(Boolean).join(" · ")}
+                    {[
+                      p.provider,
+                      p.coverAmount ? `${compactRupees(p.coverAmount)} cover` : null,
+                      p.premiumEndDate
+                        ? `pay till ${new Date(`${p.premiumEndDate}T12:00:00`).toLocaleString("en-IN", { month: "short", year: "numeric" })}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </span>
                 <span className="shrink-0 text-right">

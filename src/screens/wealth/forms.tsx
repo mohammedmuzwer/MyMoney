@@ -18,8 +18,9 @@ import { searchFunds, tidyFundName, type FundMatch } from "../../lib/funds";
 import { rateRatio, worldPrice, type Metal } from "../../lib/metals";
 import { parseAmount, rupees, shortDate } from "../../lib/format";
 import { toDateInput } from "../../lib/entries";
-import type { Goal, Insurance, Investment, Loan } from "../../lib/types";
-import { ErrorNote, Field, FormFooter, MoneyInput, Segmented, Select, Sheet, TextInput } from "../../components/ui";
+import type { Goal, Insurance, Investment, Loan, UpcomingBill } from "../../lib/types";
+import { defaultAccount, useAppStore } from "../../lib/store";
+import { AccountPicker, ErrorNote, Field, FormFooter, MoneyInput, Segmented, Select, Sheet, TextInput } from "../../components/ui";
 import { cx, inputClass } from "../../components/styles";
 
 const num = (s: string) => (s.trim() === "" ? 0 : parseAmount(s));
@@ -442,12 +443,36 @@ function InsuranceBody({ item, onDone }: { item: Insurance | null; onDone: () =>
   const [frequency, setFrequency] = useState<Insurance["premiumFrequency"]>(item?.premiumFrequency ?? "yearly");
   const [renewal, setRenewal] = useState(item?.renewalDate ?? "");
   const [members, setMembers] = useState(item?.insuredMembers ?? "");
+  const [lastPremium, setLastPremium] = useState(item?.premiumEndDate ?? "");
+  const accounts = useAppStore((s) => s.accounts);
+  const bills = useAppStore((s) => s.bills);
+  const linked = item ? bills.find((b) => b.linkedInsuranceId === item.id) : undefined;
+  const [accountId, setAccountId] = useState(item?.accountId || linked?.accountId || defaultAccount(accounts)?.id || "");
   const { saving, error, setError, run } = useSubmit(onDone);
+
+  // The recurring payment the premium goes through: the policy's own, or one
+  // you added yourself before ("Health insurance"), so it's counted once.
+  const choices = bills.filter(
+    (b) =>
+      (b.type === "insurance" || b.category === "Insurance") &&
+      !b.linkedLoanId &&
+      !b.linkedInvestmentId &&
+      (!b.linkedInsuranceId || b.linkedInsuranceId === item?.id),
+  );
+  // Until picked: one of yours for the same premium, unless the policy's own one has payments.
+  const [picked, setPicked] = useState<string | null>(null);
+  const twin = choices.find((b) => !b.linkedInsuranceId && Math.abs(b.amount - num(premium)) < 0.005);
+  const billChoice = picked ?? (linked?.lastPaidDate ? linked.id : twin?.id ?? linked?.id ?? "new");
+  const chosenBill = choices.find((b) => b.id === billChoice);
+  const billLabel = (b: UpcomingBill) => [b.name, rupees(b.amount), b.accountName].filter(Boolean).join(" · ");
 
   const save = () => {
     const v = { cover: num(cover), premium: num(premium) };
     if (!name.trim()) return setError("Give the policy a name.");
     if (!Number.isFinite(v.cover) || !Number.isFinite(v.premium)) return setError("Amounts must be numbers.");
+    if (lastPremium && renewal && lastPremium < renewal.slice(0, 10) && !item?.premiumEndDate)
+      return setError("The last premium is before the renewal date. Check the dates.");
+    const account = accounts.find((a) => a.id === accountId);
     void run(() =>
       saveInsurance(
         {
@@ -459,8 +484,12 @@ function InsuranceBody({ item, onDone }: { item: Insurance | null; onDone: () =>
           premiumFrequency: frequency,
           renewalDate: renewal,
           insuredMembers: members.trim() || undefined,
+          accountId: account?.id,
+          accountName: account?.name,
+          premiumEndDate: lastPremium || undefined,
         },
         item,
+        billChoice === "new" ? undefined : billChoice,
       ),
     );
   };
@@ -499,7 +528,39 @@ function InsuranceBody({ item, onDone }: { item: Insurance | null; onDone: () =>
         <Field label="Renewal date" htmlFor="ins-renewal">
           <TextInput id="ins-renewal" type="date" value={renewal} onChange={(e) => setRenewal(e.target.value)} />
         </Field>
+        <Field
+          label="Premiums until (optional)"
+          htmlFor="ins-last"
+          hint={lastPremium ? "No premiums after this date. The cover can go on longer." : "The last premium, for a set paying term. Leave empty if it keeps renewing."}
+        >
+          <TextInput id="ins-last" type="date" value={lastPremium} onChange={(e) => setLastPremium(e.target.value)} />
+        </Field>
       </div>
+      <Field label="Premium paid from">
+        <AccountPicker accounts={accounts} value={accountId} onChange={setAccountId} />
+      </Field>
+      {(choices.length > 0 || linked) && num(premium) > 0 && (
+        <Field
+          label="Recurring payment"
+          htmlFor="ins-bill"
+          hint={
+            billChoice === "new"
+              ? "A new recurring payment is made for this premium."
+              : linked && chosenBill && linked.id !== chosenBill.id
+                ? `"${linked.name}" is folded into it, so the premium is counted once.`
+                : "The premium is counted through this payment, renamed after the policy."
+          }
+        >
+          <Select id="ins-bill" value={billChoice} onChange={(e) => setPicked(e.target.value)}>
+            {choices.map((b) => (
+              <option key={b.id} value={b.id}>
+                {billLabel(b)}
+              </option>
+            ))}
+            {!linked && <option value="new">A new one for this policy</option>}
+          </Select>
+        </Field>
+      )}
       <Field label="Who's covered (optional)" htmlFor="ins-members">
         <TextInput id="ins-members" value={members} onChange={(e) => setMembers(e.target.value)} placeholder="Self, spouse, 2 kids" />
       </Field>

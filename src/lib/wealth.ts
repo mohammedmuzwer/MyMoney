@@ -141,11 +141,20 @@ export const deleteLoan = async (loan: Loan) => {
 export const saveInsurance = async (
   data: Omit<Insurance, "id" | "createdAt">,
   existing?: Insurance | null,
+  /** Use this recurring payment for the premium (one you added yourself). */
+  useBillId?: string,
 ) => {
+  const payload = withoutUndefined({
+    ...data,
+    // Clearing the last premium on an existing policy removes it.
+    premiumEndDate: data.premiumEndDate ?? (existing?.premiumEndDate ? (deleteField() as unknown as string) : undefined),
+  });
   let id = existing?.id;
-  if (id) await updateDoc(ref("insurance", id), withoutUndefined(data));
-  else id = (await addDoc(col("insurance"), { ...withoutUndefined(data), createdAt: new Date().toISOString() })).id;
+  if (id) await updateDoc(ref("insurance", id), payload);
+  else id = (await addDoc(col("insurance"), { ...payload, createdAt: new Date().toISOString() })).id;
   const renewal = new Date(data.renewalDate);
+  // Noon, so the date doesn't slip a day in any time zone.
+  const lastPremium = data.premiumEndDate ? new Date(`${data.premiumEndDate}T12:00:00`) : null;
   await syncLinkedBill(
     "linkedInsuranceId",
     id,
@@ -159,8 +168,10 @@ export const saveInsurance = async (
           dueDay: Number.isNaN(renewal.getTime()) ? 1 : renewal.getDate(),
           frequency: data.premiumFrequency,
           type: "insurance",
+          endDate: lastPremium && !Number.isNaN(lastPremium.getTime()) ? lastPremium.toISOString() : null,
         }
       : null,
+    { useBillId, account: data.accountId ? { id: data.accountId, name: data.accountName ?? "" } : undefined },
   );
 };
 

@@ -269,5 +269,10 @@ export interface Insurance {
   premiumFrequency: "monthly" | "quarterly" | "yearly";
   renewalDate: string;
   insuredMembers?: string;
+  /** The account the premium is taken from. */
+  accountId?: string;
+  accountName?: string;
+  /** YYYY-MM-DD of the last premium (a 10-year pay term). Missing: it keeps renewing. */
+  premiumEndDate?: string;
   createdAt: string;
 }

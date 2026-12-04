@@ -300,40 +300,67 @@ export const updateUpcomingBill = async (id: string, data: Partial<UpcomingBill>
 export const deleteUpcomingBill = (id: string) =>
   deleteDoc(doc(db, "users", uid(), "upcomingBills", id));
 
+export type LinkOptions = {
+  /**
+   * Use this recurring payment, one you added yourself (e.g. "Health
+   * insurance"), instead of the linked one or a new one.
+   */
+  useBillId?: string;
+  /** The account it's paid from. Left as it is when not given. */
+  account?: { id: string; name: string };
+};
+
 /**
  * Keep the recurring payment linked to a loan, insurance policy or SIP in
  * step with it: create it, update it, or remove it when `bill` is null.
+ * Only one payment stays linked: any other is folded into it (its payments
+ * move over, then it goes), so the premium is never counted twice.
  */
 export const syncLinkedBill = async (
   field: "linkedLoanId" | "linkedInsuranceId" | "linkedInvestmentId",
   linkedId: string,
   bill: (Omit<UpcomingBill, "id" | "createdAt" | "isActive" | "accountId" | "accountName" | "endDate"> & { endDate?: string | null }) | null,
+  opts: LinkOptions = {},
 ) => {
   const userId = uid();
-  const existing = await getDocs(
-    query(collection(db, "users", userId, "upcomingBills"), where(field, "==", linkedId)),
-  );
+  const bills = collection(db, "users", userId, "upcomingBills");
+  const existing = await getDocs(query(bills, where(field, "==", linkedId)));
   if (!bill) {
     await Promise.all(existing.docs.map((d) => deleteDoc(d.ref)));
     return;
   }
   // A payment with no end any more drops its old one.
   const { endDate, ...rest } = bill;
-  if (existing.empty) {
+  const account = opts.account ? { accountId: opts.account.id, accountName: opts.account.name } : {};
+  const keepId = opts.useBillId ?? existing.docs[0]?.id;
+  if (!keepId) {
     await addUpcomingBill({
       ...rest,
       ...(endDate ? { endDate } : {}),
       accountId: "",
       accountName: "",
+      ...account,
       isActive: true,
       createdAt: new Date().toISOString(),
       [field]: linkedId,
     });
     return;
   }
-  const [first, ...extra] = existing.docs;
-  await updateUpcomingBill(first.id, { ...rest, endDate: endDate ?? (deleteField() as unknown as string) });
-  await Promise.all(extra.map((d) => deleteDoc(d.ref)));
+  let lastPaid = (await readNow(doc(bills, keepId))).data()?.lastPaidDate as string | undefined;
+  for (const other of existing.docs.filter((d) => d.id !== keepId)) {
+    const theirs = other.data().lastPaidDate as string | undefined;
+    if (theirs && (!lastPaid || new Date(theirs) > new Date(lastPaid))) lastPaid = theirs;
+    const paid = await getDocs(query(collection(db, "users", userId, "transactions"), where("billId", "==", other.id)));
+    for (const p of paid.docs) inBackground(updateDoc(p.ref, { billId: keepId }), "Moving a payment to the kept recurring payment");
+    inBackground(deleteDoc(other.ref), "Removing the duplicate recurring payment");
+  }
+  await updateUpcomingBill(keepId, {
+    ...rest,
+    ...account,
+    [field]: linkedId,
+    ...(lastPaid ? { lastPaidDate: lastPaid } : {}),
+    endDate: endDate ?? (deleteField() as unknown as string),
+  } as Partial<UpcomingBill>);
 };
 
 /**

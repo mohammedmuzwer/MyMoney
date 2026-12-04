@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   increment,
   onSnapshot,
@@ -15,7 +16,9 @@ import {
   deleteField,
   where,
   runTransaction,
+  setDoc,
   writeBatch,
+  type DocumentReference,
   type WriteBatch,
 } from "firebase/firestore";
 import type { Account, IncomeSource, Transaction, UpcomingBill } from "./types";
@@ -46,6 +49,26 @@ export const withoutUndefined = <T extends object>(obj: T) =>
   Object.fromEntries(
     Object.entries(obj).filter(([, v]) => v !== undefined),
   ) as Partial<T>;
+
+/**
+ * Read a document from the copy on this device when it's there (accounts,
+ * holdings and recurring payments always are: the app keeps them live), so
+ * saving never waits on the network. Anything else is fetched.
+ */
+const readNow = (ref: DocumentReference) => getDocFromCache(ref).catch(() => getDoc(ref));
+
+/**
+ * A write shows on this device at once and reaches the server in the
+ * background (or once back online, kept safe on the device meanwhile), so
+ * forms close straight away instead of waiting for the server to confirm.
+ * If the server turns it down, it's undone on screen; say so.
+ */
+const inBackground = (write: Promise<unknown>, what: string) => {
+  write.catch((err) => {
+    console.error(`${what} couldn't be saved`, err);
+    window.alert(`${what} couldn't be saved. Check it and try again.`);
+  });
+};
 
 // ─── Accounts ─────────────────────────────────────
 
@@ -94,14 +117,14 @@ const queueBalanceEffect = async (
 ) => {
   if (effect.wallet) {
     const ref = doc(db, "users", userId, "wallet", "default");
-    if ((await getDoc(ref)).exists()) {
+    if ((await readNow(ref)).exists()) {
       batch.update(ref, { balance: increment(effect.wallet) });
     }
   }
   for (const [accountId, delta] of Object.entries(effect.accounts)) {
     if (!delta) continue;
     const ref = doc(db, "users", userId, "accounts", accountId);
-    if ((await getDoc(ref)).exists()) {
+    if ((await readNow(ref)).exists()) {
       batch.update(ref, { balance: increment(delta) });
     }
   }
@@ -117,7 +140,7 @@ const queueHoldingEffect = async (batch: WriteBatch, userId: string, effect: Hol
   for (const [investmentId, delta] of Object.entries(effect)) {
     if (!delta) continue;
     const ref = doc(db, "users", userId, "investments", investmentId);
-    const snap = await getDoc(ref);
+    const snap = await readNow(ref);
     if (!snap.exists()) continue;
     const recordedPutIn = (snap.data().investedAmount ?? 0) > 0;
     batch.update(ref, {
@@ -138,7 +161,7 @@ export const createEntry = async (data: EntryInput) => {
   await queueHoldingEffect(batch, userId, holdingEffect(data));
   const ref = doc(collection(db, "users", userId, "transactions"));
   batch.set(ref, { ...withoutUndefined(data), createdAt: Timestamp.now() });
-  await batch.commit();
+  inBackground(batch.commit(), "The entry");
   return ref;
 };
 
@@ -160,7 +183,7 @@ export const updateEntry = async (prev: Transaction, next: EntryInput) => {
     createdAt: prev.createdAt ?? Timestamp.now(),
     updatedAt: new Date().toISOString(),
   });
-  await batch.commit();
+  inBackground(batch.commit(), "The change to the entry");
 };
 
 /** Delete an entry and reverse its effect on balances and holdings, in one write. */
@@ -173,7 +196,7 @@ export const deleteEntry = async (txn: Transaction) => {
   // Deleting a Mark-paid payment makes that month's recurring payment due again.
   if (txn.billId) {
     const billRef = doc(db, "users", userId, "upcomingBills", txn.billId);
-    const bill = await getDoc(billRef);
+    const bill = await readNow(billRef);
     const last = bill.exists() ? new Date(bill.data().lastPaidDate ?? "") : null;
     const paid = txnDate(txn);
     if (last && last.getFullYear() === paid.getFullYear() && last.getMonth() === paid.getMonth()) {
@@ -181,7 +204,7 @@ export const deleteEntry = async (txn: Transaction) => {
     }
   }
   batch.delete(doc(db, "users", userId, "transactions", txn.id));
-  await batch.commit();
+  inBackground(batch.commit(), "Deleting the entry");
 };
 
 /**
@@ -264,11 +287,15 @@ export const deleteIncomeSource = (id: string) => deleteDoc(doc(db, "users", uid
 
 // ─── Recurring payments (stored as "upcomingBills") ─────
 
-export const addUpcomingBill = (data: Omit<UpcomingBill, "id">) =>
-  addDoc(collection(db, "users", uid(), "upcomingBills"), withoutUndefined(data));
+export const addUpcomingBill = async (data: Omit<UpcomingBill, "id">) => {
+  const ref = doc(collection(db, "users", uid(), "upcomingBills"));
+  inBackground(setDoc(ref, withoutUndefined(data)), "The recurring payment");
+  return ref;
+};
 
-export const updateUpcomingBill = (id: string, data: Partial<UpcomingBill>) =>
-  updateDoc(doc(db, "users", uid(), "upcomingBills", id), withoutUndefined(data));
+export const updateUpcomingBill = async (id: string, data: Partial<UpcomingBill>) => {
+  inBackground(updateDoc(doc(db, "users", uid(), "upcomingBills", id), withoutUndefined(data)), "The change to the recurring payment");
+};
 
 export const deleteUpcomingBill = (id: string) =>
   deleteDoc(doc(db, "users", uid(), "upcomingBills", id));

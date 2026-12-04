@@ -5,6 +5,8 @@ import { activeTopUp, SPEED_DAYS, topUpOutlook, topUpsNeeded, type TopUpOutlook 
 import { toDateInput, txnDate } from "./entries";
 import { loanSavedAt } from "./forecast";
 import { useAppStore } from "./store";
+import { isMetal, liveMetal, metalChanged, worldPrice, type Metal } from "./metals";
+import { syncMetalValue } from "./wealth";
 import type { Transaction } from "./types";
 
 /** Wallets being topped up right now, so one dip is handled once. */
@@ -96,6 +98,57 @@ export function useAutoPayments() {
       lastAutoPaySync = "";
     });
   }, [loaded, bills, today]);
+}
+
+/** How often gold and silver are moved to the live price while the app is in front. */
+const METAL_EVERY_MS = 10 * 60_000;
+
+/**
+ * Gold and silver with grams follow the live price: on opening the app,
+ * every 10 minutes while it's in front, when it comes back to the front, and
+ * when a holding changes (a SIP logged, an edit).
+ */
+export function useLiveMetalPrices() {
+  const loaded = useAppStore((s) => s.loaded);
+  const investments = useAppStore((s) => s.investments);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") setTick((t) => t + 1);
+    };
+    const timer = window.setInterval(again, METAL_EVERY_MS);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, []);
+
+  const held = investments.filter((i) => isMetal(i) && (i.grams ?? 0) > 0);
+  const key = JSON.stringify(held.map((i) => [i.id, i.type, i.grams, i.gramsPutIn, i.priceRatio, i.investedAmount, i.currentValue, i.sipAmount]));
+
+  useEffect(() => {
+    if (!loaded || key === "[]") return;
+    let stopped = false;
+    const run = async () => {
+      const now = useAppStore.getState().investments.filter((i) => isMetal(i) && (i.grams ?? 0) > 0);
+      for (const metal of ["gold", "silver"] as Metal[]) {
+        const items = now.filter((i) => i.type === metal);
+        if (items.length === 0) continue;
+        const price = await worldPrice(metal);
+        if (!price || stopped) continue;
+        for (const inv of items) {
+          const live = liveMetal(inv, price.perGram);
+          if (live && metalChanged(inv, live)) await syncMetalValue(inv.id, price.perGram, price.at);
+        }
+      }
+    };
+    run().catch((err) => console.error("Gold and silver couldn't be moved to the live price", err));
+    return () => {
+      stopped = true;
+    };
+  }, [loaded, key, tick]);
 }
 
 /**

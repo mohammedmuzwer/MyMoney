@@ -206,6 +206,13 @@ export interface Investment {
    */
   payYears?: number;
   units?: number;
+  /** Gold or silver: grams held, counted when `investedIn` was `gramsPutIn` (see lib/metals). */
+  grams?: number;
+  gramsPutIn?: number;
+  /** Gold or silver: your app's rate ÷ the world price, so the value follows the live price. */
+  priceRatio?: number;
+  /** When the value was last set from a live price. */
+  navDate?: string;
   /** Mutual-fund scheme code from mfapi.in — used to fetch live NAV. */
   schemeCode?: number;
   symbol?: string;

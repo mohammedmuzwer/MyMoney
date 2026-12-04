@@ -14,6 +14,7 @@ import {
   sipLabel,
 } from "../lib/wealth";
 import { latestNav } from "../lib/funds";
+import { gramsLabel } from "../lib/metals";
 import { compactRupees, pct, rupees, shortDate } from "../lib/format";
 import type { Account, Goal, Insurance, Investment, Loan } from "../lib/types";
 import { AccountForm } from "./settings/AccountForm";
@@ -307,6 +308,7 @@ function InvestmentRows({
                       <span className="block truncate text-[15px] font-medium text-ink">{inv.name}</span>
                       <span className="block truncate text-[13px] text-ink-3">
                         {isSip(inv) ? sipLabel(inv) : type?.label}
+                        {inv.grams ? ` · ${gramsLabel(inv.grams)}` : ""}
                         {` · put in ${compactRupees(investedIn(inv))}`}
                       </span>
                     </span>

@@ -5,11 +5,13 @@ import {
   deleteDoc,
   doc,
   deleteField,
+  runTransaction,
 } from "firebase/firestore";
 import { db, auth } from "./firebase";
 import type { Goal, Insurance, Investment, Loan } from "./types";
 import { INVESTMENT_CATEGORY, isSip, sipAmountOf, sipEndDate } from "./wealthMath";
 import { lookupCategory } from "./categories";
+import { liveMetal, metalChanged } from "./metals";
 
 export * from "./wealthMath";
 import { syncLinkedBill, withoutUndefined } from "./transactions";
@@ -33,6 +35,10 @@ export const saveInvestment = async (
     ...data,
     // Clearing the pay years on an existing holding removes them.
     payYears: data.payYears ?? (existing?.payYears ? (deleteField() as unknown as number) : undefined),
+    // Same for gold and silver grams, and the rate worked out from them.
+    grams: data.grams ?? (existing?.grams ? (deleteField() as unknown as number) : undefined),
+    gramsPutIn: data.gramsPutIn ?? (existing?.gramsPutIn ? (deleteField() as unknown as number) : undefined),
+    priceRatio: data.priceRatio ?? (existing?.priceRatio ? (deleteField() as unknown as number) : undefined),
     updatedAt: new Date().toISOString(),
   });
   let id = existing?.id;
@@ -70,6 +76,29 @@ export const setInvestmentValue = (id: string, currentValue: number, navDate?: s
     navDate,
     updatedAt: new Date().toISOString(),
   }));
+
+/**
+ * Move a gold or silver holding to the live price (see liveMetal). It's
+ * read again first, so two open devices don't count the same SIP grams twice.
+ */
+export const syncMetalValue = (id: string, worldPerGram: number, priceAt: string) =>
+  runTransaction(db, async (tx) => {
+    const holdingRef = ref("investments", id);
+    const snap = await tx.get(holdingRef);
+    if (!snap.exists()) return false;
+    const inv = { ...(snap.data() as Investment), id };
+    const live = liveMetal(inv, worldPerGram);
+    if (!live || !metalChanged(inv, live)) return false;
+    tx.update(holdingRef, {
+      currentValue: live.value,
+      grams: live.grams,
+      gramsPutIn: live.gramsPutIn,
+      priceRatio: live.priceRatio,
+      navDate: priceAt,
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  });
 
 export const deleteInvestment = async (inv: Investment) => {
   await deleteDoc(ref("investments", inv.id));

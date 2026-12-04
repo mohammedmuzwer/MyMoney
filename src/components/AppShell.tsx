@@ -1,7 +1,7 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { CalendarDays, ListChecks, PieChart, Settings, Plus, Sun, Moon } from "lucide-react";
 import { useAppStore } from "../lib/store";
-import { useAutoPayments, useAutoTopUps, useDailyPayments } from "../lib/hooks";
+import { useAutoPayments, useAutoTopUps, useDailyPayments, useLiveMetalPrices } from "../lib/hooks";
 import { Button, IconButton } from "./ui";
 import { useTheme } from "../lib/theme";
 import { cx } from "./styles";
@@ -43,6 +43,7 @@ export default function AppShell() {
   useDailyPayments();
   useAutoPayments();
   useAutoTopUps();
+  useLiveMetalPrices();
 
   return (
     <div className="min-h-screen">

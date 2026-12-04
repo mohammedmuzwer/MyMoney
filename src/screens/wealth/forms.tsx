@@ -15,6 +15,7 @@ import {
   sipEndDate,
 } from "../../lib/wealth";
 import { searchFunds, tidyFundName, type FundMatch } from "../../lib/funds";
+import { rateRatio, worldPrice, type Metal } from "../../lib/metals";
 import { parseAmount, rupees, shortDate } from "../../lib/format";
 import { toDateInput } from "../../lib/entries";
 import type { Goal, Insurance, Investment, Loan } from "../../lib/types";
@@ -69,8 +70,23 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
   const [current, setCurrent] = useState(str(item?.currentValue));
   const [units, setUnits] = useState(str(item?.units));
   const [payYears, setPayYears] = useState(str(item?.payYears));
+  const [grams, setGrams] = useState(str(item?.grams));
   const { saving, error, setError, run } = useSubmit(onDone);
   const isMF = type === "mutual_fund";
+  const metal: Metal | null = type === "gold" || type === "silver" ? type : null;
+  // Today's world price for gold or silver, to check the grams against.
+  const [world, setWorld] = useState<{ metal: Metal; perGram: number } | null>(null);
+  useEffect(() => {
+    if (!metal) return;
+    let stale = false;
+    void worldPrice(metal).then((p) => {
+      if (p && !stale) setWorld({ metal, perGram: p.perGram });
+    });
+    return () => {
+      stale = true;
+    };
+  }, [metal]);
+  const appRate = metal && world?.metal === metal && item?.type === metal && item.priceRatio ? world.perGram * item.priceRatio : 0;
   const canSip = type !== "stocks";
   const isSip = canSip && plan !== "lumpsum";
   const daily = isSip && plan === "daily";
@@ -80,12 +96,34 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
 
   const save = () => {
     if (!name.trim()) return setError(isMF ? "Search for the fund or type its name." : "Give it a name.");
-    const values = { sip: num(sip), invested: num(invested), current: num(current), units: num(units) };
+    const values = { sip: num(sip), invested: num(invested), current: num(current), units: num(units), grams: metal ? num(grams) : 0 };
     if (Object.values(values).some((v) => !Number.isFinite(v))) return setError("Amounts must be numbers.");
     if (isSip && values.sip <= 0) return setError(daily ? "Enter the amount invested each day." : "Enter the monthly SIP amount.");
     if (!isSip && values.invested <= 0) return setError("Enter how much you put in.");
     if (isSip && !daily && payYears.trim() !== "" && !(Number.isInteger(years) && years > 0 && years <= 50))
       return setError("Enter the years as a whole number, like 5, or leave it empty.");
+    // Gold or silver with grams follows the live price, at your app's rate:
+    // worked out from the grams and value you type (see lib/metals).
+    let metalFields: Pick<Investment, "grams" | "gramsPutIn" | "priceRatio"> = {};
+    if (metal && values.grams > 0) {
+      if (values.current <= 0) return setError(`Enter the value your app shows too, so the ${metal} rate matches it.`);
+      const same = !!item && item.type === type && item.grams === values.grams && item.currentValue === values.current;
+      let priceRatio = same ? item.priceRatio : undefined;
+      if (!same && world?.metal === metal) {
+        const ratio = rateRatio(values.current, values.grams, world.perGram);
+        if (!ratio) return setError(`That's ${rupees(values.current / values.grams)} a gram, far from today's ${metal} price. Check the grams and the value.`);
+        priceRatio = ratio;
+      }
+      const putIn = investedIn({
+        investedAmount: values.invested,
+        sipAmount: isSip ? values.sip : 0,
+        sipFrequency: daily ? "daily" : "monthly",
+        startDate,
+        payYears: lastPayment ? years : undefined,
+      } as Investment);
+      const keepPutIn = same && (item.investedAmount ?? 0) === values.invested && item.gramsPutIn !== undefined;
+      metalFields = { grams: values.grams, gramsPutIn: keepPutIn ? item.gramsPutIn : Math.round(putIn * 100) / 100, priceRatio };
+    }
     void run(() =>
       saveInvestment(
         {
@@ -101,6 +139,7 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
           units: values.units || undefined,
           startDate,
           payYears: lastPayment ? years : undefined,
+          ...metalFields,
         },
         item,
       ),
@@ -184,9 +223,26 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
         >
           <MoneyInput id="inv-invested" value={invested} onChange={setInvested} placeholder="0" />
         </Field>
-        <Field label="Value now" htmlFor="inv-current" hint="From your app or statement.">
+        <Field
+          label="Value now"
+          htmlFor="inv-current"
+          hint={metal && grams.trim() ? "From the same screen in your app as the grams." : "From your app or statement."}
+        >
           <MoneyInput id="inv-current" value={current} onChange={setCurrent} placeholder="0" />
         </Field>
+        {metal && (
+          <Field
+            label={`${metal === "gold" ? "Gold" : "Silver"} held (grams)`}
+            htmlFor="inv-grams"
+            hint={
+              appRate
+                ? `Your app's rate now: ${rupees(appRate)} a gram. The value follows the live price by itself.`
+                : "From your app, like Gold in Locker. Then the value follows the live price by itself."
+            }
+          >
+            <TextInput id="inv-grams" inputMode="decimal" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="0.3886" />
+          </Field>
+        )}
         {isMF && (
           <Field label="Units held (optional)" htmlFor="inv-units" hint="Lets Refresh price update the value for you.">
             <TextInput id="inv-units" inputMode="decimal" value={units} onChange={(e) => setUnits(e.target.value)} placeholder="152.34" />

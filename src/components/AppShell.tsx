@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { CalendarDays, ListChecks, PieChart, Settings, Plus, Sun, Moon } from "lucide-react";
 import { useAppStore } from "../lib/store";
 import { useAutoPayments, useAutoTopUps, useDailyPayments, useLiveMetalPrices } from "../lib/hooks";
@@ -42,6 +42,9 @@ function ThemeSwitch() {
  */
 export default function AppShell() {
   const openEntry = useAppStore((s) => s.openEntry);
+  // The year in review is opened from This month, so that tab stays lit.
+  const onYear = useLocation().pathname.startsWith("/year");
+  const lit = (to: string, isActive: boolean) => isActive || (to === "/" && onYear);
   useDailyPayments();
   useAutoPayments();
   useAutoTopUps();
@@ -64,7 +67,7 @@ export default function AppShell() {
               className={({ isActive }) =>
                 cx(
                   "flex items-center gap-3 rounded-full px-4 py-2.5 text-sm font-semibold transition-colors",
-                  isActive ? "bg-accent-bg text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink",
+                  lit(to, isActive) ? "bg-accent-bg text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink",
                 )
               }
             >
@@ -114,13 +117,13 @@ export default function AppShell() {
                 className={({ isActive }) =>
                   cx(
                     "group flex flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-semibold transition-colors",
-                    isActive ? "text-accent" : "text-ink-3",
+                    lit(item.to, isActive) ? "text-accent" : "text-ink-3",
                   )
                 }
               >
                 {({ isActive }) => (
                   <>
-                    <span className={cx("flex h-8 w-14 items-center justify-center rounded-full transition-colors", isActive && "bg-accent-bg")}>
+                    <span className={cx("flex h-8 w-14 items-center justify-center rounded-full transition-colors", lit(item.to, isActive) && "bg-accent-bg")}>
                       <item.icon className="h-5 w-5" />
                     </span>
                     {item.short}

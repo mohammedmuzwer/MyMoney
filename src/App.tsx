@@ -21,6 +21,7 @@ import EntriesScreen from "./screens/EntriesScreen";
 import WealthScreen from "./screens/WealthScreen";
 import SettingsScreen from "./screens/SettingsScreen";
 import QuickAdd from "./screens/QuickAdd";
+import YearScreen from "./screens/YearScreen";
 import LockScreen from "./screens/LockScreen";
 
 type Status = "loading" | "signed-out" | "ready";
@@ -139,6 +140,8 @@ export default function App() {
           <Route path="wealth" element={<WealthScreen />} />
           <Route path="settings" element={<SettingsScreen />} />
           <Route path="add" element={<QuickAdd />} />
+          <Route path="year" element={<YearScreen />} />
+          <Route path="year/:year" element={<YearScreen />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

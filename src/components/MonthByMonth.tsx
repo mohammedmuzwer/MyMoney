@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { averageSpent, hasMoney, niceTop, type MonthTotals } from "../lib/trendMath";
 import { compactRupees, monthLabel, rupees } from "../lib/format";
 import { Card, CardHeader, Money } from "./ui";
@@ -24,12 +24,28 @@ const describe = (m: MonthTotals) =>
       (m.left < 0 ? `${rupees(-m.left)} more went out than came in` : `${rupees(m.left)} left`);
 
 /**
- * The last six months side by side. Each column is what came in, split into
- * spent, invested and left, like the bar on the month's summary. Tap a month
- * to see its figures (the month you're on shows first).
+ * Months side by side: the last six on This month, January to December in
+ * the year in review. Each column is what came in, split into spent,
+ * invested and left, like the bar on the month's summary. Tap a month to see
+ * its figures (the month you're on shows first, or `startAt`).
  */
-export function MonthByMonth({ months, loading }: { months: MonthTotals[]; loading: boolean }) {
-  const [picked, setPicked] = useState(months.length - 1);
+export function MonthByMonth({
+  months,
+  loading,
+  heading = "Month by month",
+  sub,
+  action,
+  startAt,
+}: {
+  months: MonthTotals[];
+  loading: boolean;
+  heading?: string;
+  /** Under the title when there's no average to show yet. */
+  sub?: string;
+  action?: ReactNode;
+  startAt?: number;
+}) {
+  const [picked, setPicked] = useState(startAt ?? months.length - 1);
   const shown = months[Math.min(picked, months.length - 1)];
   const top = niceTop(Math.max(...months.map((m) => Math.max(m.income, m.spent + m.invested))));
   const px = (v: number) => (Math.max(0, v) / top) * BAR_H;
@@ -38,7 +54,11 @@ export function MonthByMonth({ months, loading }: { months: MonthTotals[]; loadi
 
   return (
     <Card>
-      <CardHeader title="Month by month" sub={average !== null ? `Spent ${rupees(average)} a month on average` : "The last 6 months"} />
+      <CardHeader
+        title={heading}
+        sub={average !== null ? `Spent ${rupees(average)} a month on average` : (sub ?? `The last ${months.length} months`)}
+        action={action}
+      />
 
       {/* The tapped month's figures; the swatches are the chart's key. */}
       <div className={cx("transition-opacity", loading && "opacity-60")}>
@@ -114,7 +134,15 @@ export function MonthByMonth({ months, loading }: { months: MonthTotals[]; loadi
               key={`${m.year}-${m.month}`}
               className={cx("flex-1 pt-1.5 text-center text-[12px]", m === shown ? "font-semibold text-ink" : "text-ink-3")}
             >
-              {new Date(m.year, m.month, 1).toLocaleDateString("en-IN", { month: "short" })}
+              {months.length > 6 ? (
+                // Twelve months fit a phone as J F M…; "Jan" from tablet width.
+                <>
+                  <span className="sm:hidden">{new Date(m.year, m.month, 1).toLocaleDateString("en-IN", { month: "narrow" })}</span>
+                  <span className="hidden sm:inline">{new Date(m.year, m.month, 1).toLocaleDateString("en-IN", { month: "short" })}</span>
+                </>
+              ) : (
+                new Date(m.year, m.month, 1).toLocaleDateString("en-IN", { month: "short" })
+              )}
             </span>
           ))}
         </div>

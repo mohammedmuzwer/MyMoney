@@ -166,6 +166,16 @@ export function useMonthEntries(year: number, month: number): Transaction[] | nu
   return loaded?.key === key ? loaded.txns : null;
 }
 
+/** Every entry dated in the given year, kept live, for the year in review. Null while loading. */
+export function useYearEntries(year: number): Transaction[] | null {
+  const [loaded, setLoaded] = useState<{ year: number; txns: Transaction[] } | null>(null);
+  useEffect(
+    () => subscribeEntriesBetween(new Date(year, 0, 1), new Date(year + 1, 0, 1), (txns) => setLoaded({ year, txns })),
+    [year],
+  );
+  return loaded?.year === year ? loaded.txns : null;
+}
+
 /**
  * Entries from the `count` months before year/month (not that month itself),
  * kept live, for This month's month-by-month chart. Null until the first

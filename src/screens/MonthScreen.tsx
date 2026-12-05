@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ArrowDown, ArrowUp, ChevronDown, Plus } from "lucide-react";
+import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { useAppStore, isCurrentMonth } from "../lib/store";
 import { useMonthEntries, usePastMonthsEntries, useTopUpOutlooks } from "../lib/hooks";
 import { TopUpChanceLine } from "../components/TopUpChance";
@@ -14,6 +14,7 @@ import { categoriesFor, lookupCategory } from "../lib/categories";
 import { budgetFor, daysLeftInMonth, spendingRows, type SpendingRow } from "../lib/budgetMath";
 import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
 import { MonthByMonth } from "../components/MonthByMonth";
+import { MoneyIn, SummaryCard } from "../components/SummaryCard";
 import { changeFrom, comparedSpending, comparisonFor, comparisonLabel, hasMoney, monthTotals } from "../lib/trendMath";
 import { cardLimitLeft, netWorthParts } from "../lib/wealth";
 import { compactRupees, exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
@@ -75,6 +76,9 @@ export default function MonthScreen() {
   }
 
   const noIncomeYet = entries !== null && summary.income === 0 && isCurrentMonth(month);
+  // December shows this year in review; January, the one just gone.
+  const today = new Date();
+  const reviewYear = !isCurrentMonth(month) ? null : today.getMonth() === 11 ? today.getFullYear() : today.getMonth() === 0 ? today.getFullYear() - 1 : null;
 
   return (
     <div>
@@ -95,15 +99,42 @@ export default function MonthScreen() {
         </div>
       )}
 
-      <SummaryCard summary={summary} loading={entries === null} monthName={monthName} />
+      <SummaryCard summary={summary} loading={entries === null} name={monthName} />
 
       <AccountTiles accounts={accounts} onOpen={setChecking} />
+
+      {reviewYear !== null && (
+        <Link
+          to={`/year/${reviewYear}`}
+          className="mt-4 flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 shadow-card transition-[border-color,transform] duration-150 hover:border-line-strong active:scale-[0.99]"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent-bg text-accent">
+            <Sparkles className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-ink">Your {reviewYear} in review</span>
+            <span className="block truncate text-[13px] text-ink-3">
+              {reviewYear === today.getFullYear() ? "How the year has gone so far" : "How last year went"}, month by month
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" />
+        </Link>
+      )}
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <WhereItWent summary={summary} compare={compare} />
         <DueThisMonth entries={entries} />
         {months && months.filter(hasMoney).length >= 2 && (
-          <MonthByMonth key={`${month.year}-${month.month}`} months={months} loading={!!past?.loading || entries === null} />
+          <MonthByMonth
+            key={`${month.year}-${month.month}`}
+            months={months}
+            loading={!!past?.loading || entries === null}
+            action={
+              <Link to={`/year/${month.year}`} className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
+                See {month.year} <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            }
+          />
         )}
         {isCurrentMonth(month) && <NextMonths entries={entries} />}
         <MoneyIn summary={summary} />
@@ -157,67 +188,6 @@ function AccountTiles({ accounts, onOpen }: { accounts: Account[]; onOpen: (a: A
           {outlooks?.filter((o) => o.wallet.id === a.id).map((o) => <TopUpChanceLine key={o.wallet.id} o={o} />)}
         </button>
       ))}
-    </div>
-  );
-}
-
-function SummaryCard({
-  summary,
-  loading,
-  monthName,
-}: {
-  summary: ReturnType<typeof summarize>;
-  loading: boolean;
-  monthName: string;
-}) {
-  const { income, spent, invested, left } = summary;
-  const scale = Math.max(income, spent + invested, 1);
-  const w = (n: number) => `${Math.max(0, (n / scale) * 100)}%`;
-  return (
-    <section className={cx("hero rounded-[26px] p-5 transition-opacity sm:p-7", loading && "opacity-70")}>
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-[13px] font-semibold tracking-[0.02em] text-on-hero-2">
-          {left < 0 ? `More went out than came in, ${monthName}` : `Left from ${monthName}`}
-        </p>
-        {income > 0 && (
-          <span className="shrink-0 rounded-full bg-hero-2 px-2.5 py-1 text-[12px] font-semibold text-on-hero-2">
-            {pct(Math.max(0, left), income)}% of income left
-          </span>
-        )}
-      </div>
-      <Money
-        value={left}
-        tone="inherit"
-        className={cx("figure mt-2 block text-[44px] leading-none sm:text-[52px]", left < 0 ? "text-hero-spent" : "text-on-hero")}
-      />
-      {/* Where the income went: spent, invested, and what's left (gold). */}
-      <div className="my-5 flex h-1.5 gap-[3px] overflow-hidden rounded-full bg-hero-track" aria-hidden="true">
-        <div className="rounded-full bg-hero-spent" style={{ width: w(spent) }} />
-        <div className="rounded-full bg-hero-invest" style={{ width: w(invested) }} />
-        <div className="rounded-full bg-hero-gold" style={{ width: w(left) }} />
-      </div>
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <Stat label="Income" value={income} dot="bg-on-hero" />
-        <Stat label="Spent" value={spent} dot="bg-hero-spent" />
-        <Stat label="Invested" value={invested} dot="bg-hero-invest" />
-      </div>
-      {summary.withdrawn > 0 && (
-        <p className="mt-3 text-[13px] text-on-hero-2">
-          Also {rupees(summary.withdrawn)} taken out of investments: your own money moving, so it isn't counted as income.
-        </p>
-      )}
-    </section>
-  );
-}
-
-function Stat({ label, value, dot }: { label: string; value: number; dot: string }) {
-  return (
-    <div className="min-w-0 rounded-2xl bg-hero-2 px-3 py-2.5 sm:px-4 sm:py-3">
-      <p className="flex items-center gap-1.5 text-[12px] font-semibold text-on-hero-2">
-        <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
-        {label}
-      </p>
-      <Money value={value} tone="inherit" className="figure mt-0.5 block truncate text-[18px] text-on-hero sm:text-[22px]" />
     </div>
   );
 }
@@ -373,52 +343,6 @@ function SpendingItem({
         )}
       </button>
     </li>
-  );
-}
-
-function MoneyIn({ summary }: { summary: ReturnType<typeof summarize> }) {
-  return (
-    <Card>
-      <CardHeader title="Money in and invested" />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <BreakdownList title="Came from" rows={summary.incomeBy} kind="income" tone="income" />
-        <BreakdownList title="Invested in" rows={summary.investedBy} kind="invest" tone="invest" />
-      </div>
-    </Card>
-  );
-}
-
-function BreakdownList({
-  title,
-  rows,
-  kind,
-  tone,
-}: {
-  title: string;
-  rows: { name: string; amount: number }[];
-  kind: "income" | "invest";
-  tone: "income" | "invest";
-}) {
-  const custom = useAppStore((s) => s.categories);
-  return (
-    <div>
-      <p className="mb-1 text-[13px] font-medium text-ink-3">{title}</p>
-      {rows.length === 0 ? (
-        <p className="py-2 text-sm text-ink-3">None yet.</p>
-      ) : (
-        <ul className="divide-y divide-line">
-          {rows.map((r) => (
-            <li key={r.name} className="flex items-center justify-between py-2 text-sm">
-              <span className="flex items-center gap-2 text-ink">
-                <span aria-hidden="true">{lookupCategory(kind, r.name, custom).emoji}</span>
-                {r.name}
-              </span>
-              <Money value={r.amount} tone={tone} className="font-medium" />
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }
 

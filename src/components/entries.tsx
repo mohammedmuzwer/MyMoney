@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, ArrowLeftRight } from "lucide-react";
 import { useAppStore, isCurrentMonth } from "../lib/store";
-import { monthLabel } from "../lib/format";
+import { monthLabel, shortDate } from "../lib/format";
 import { dayLabel, isEditable, isIncome, isInvestment, isSpending, isWithdrawal, toDateInput, txnDate } from "../lib/entries";
 import { lookupCategory } from "../lib/categories";
 import type { Transaction } from "../lib/types";
@@ -46,7 +46,8 @@ function entryLook(t: Transaction): { tone: Tone; sign: "+" | "−" | undefined;
 const kindOf = (t: Transaction) =>
   t.type === "income" ? "income" : isInvestment(t) || isWithdrawal(t) ? "invest" : t.type === "emi" ? "bill" : "expense";
 
-export function EntryRow({ t, onOpen }: { t: Transaction; onOpen?: (t: Transaction) => void }) {
+/** One entry; `showDate` puts its day first ("3 Dec · Food · SBI") where the list isn't grouped by day. */
+export function EntryRow({ t, onOpen, showDate }: { t: Transaction; onOpen?: (t: Transaction) => void; showDate?: boolean }) {
   const look = entryLook(t);
   const custom = useAppStore((s) => s.categories);
   const investments = useAppStore((s) => s.investments);
@@ -86,7 +87,10 @@ export function EntryRow({ t, onOpen }: { t: Transaction; onOpen?: (t: Transacti
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] font-medium text-ink">{title}</span>
-        <span className="block truncate text-[13px] text-ink-3">{sub || look.kind}</span>
+        <span className="block truncate text-[13px] text-ink-3">
+          {showDate && `${shortDate(txnDate(t))} · `}
+          {sub || look.kind}
+        </span>
       </span>
       <Money value={t.amount} sign={look.sign} tone={look.tone} className="shrink-0 text-[15px] font-semibold" />
     </button>

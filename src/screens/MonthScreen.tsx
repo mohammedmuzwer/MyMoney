@@ -15,6 +15,7 @@ import { budgetFor, daysLeftInMonth, spendingRows, type SpendingRow } from "../l
 import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
 import { MonthByMonth } from "../components/MonthByMonth";
 import { MoneyIn, SummaryCard } from "../components/SummaryCard";
+import { SafeToSpendCard } from "../components/SafeToSpend";
 import { changeFrom, comparedSpending, comparisonFor, comparisonLabel, hasMoney, monthTotals } from "../lib/trendMath";
 import { cardLimitLeft, netWorthParts } from "../lib/wealth";
 import { compactRupees, exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
@@ -98,6 +99,8 @@ export default function MonthScreen() {
           </Button>
         </div>
       )}
+
+      {isCurrentMonth(month) && <SafeToSpendCard />}
 
       <SummaryCard summary={summary} loading={entries === null} name={monthName} />
 

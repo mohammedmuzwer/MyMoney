@@ -2,7 +2,7 @@ import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "./firebase";
 import { useAppStore } from "./store";
 
-type Key = "accounts" | "investments" | "loans" | "insurance" | "goals" | "bills" | "incomes" | "labels" | "categories" | "budgets";
+type Key = "accounts" | "investments" | "loans" | "insurance" | "goals" | "bills" | "incomes" | "labels" | "categories" | "budgets" | "plans";
 
 /** Firestore collection behind each piece of app state. */
 const SOURCES: [Key, string][] = [
@@ -16,6 +16,7 @@ const SOURCES: [Key, string][] = [
   ["labels", "labels"],
   ["categories", "categories"],
   ["budgets", "budgets"],
+  ["plans", "plans"],
 ];
 
 /**

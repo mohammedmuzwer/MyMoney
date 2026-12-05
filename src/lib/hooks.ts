@@ -7,6 +7,7 @@ import { loanSavedAt } from "./forecast";
 import { useAppStore } from "./store";
 import { isMetal, liveMetal, metalChanged, worldPrice, type Metal } from "./metals";
 import { syncMetalValue } from "./wealth";
+import { safeToSpend, type SafeToSpend } from "./safeToSpend";
 import type { Transaction } from "./types";
 
 /** Wallets being topped up right now, so one dip is handled once. */
@@ -164,6 +165,37 @@ export function useMonthEntries(year: number, month: number): Transaction[] | nu
   );
 
   return loaded?.key === key ? loaded.txns : null;
+}
+
+/** Looking back this far spots salary that came in a few days early. */
+const SAFE_LOOK_BACK_DAYS = 14;
+
+/**
+ * Safe to spend today (see lib/safeToSpend), kept live: it moves with every
+ * entry, balance and payment, and starts over on a new day. Null while loading.
+ */
+export function useSafeToSpend(): SafeToSpend | null {
+  const accounts = useAppStore((s) => s.accounts);
+  const bills = useAppStore((s) => s.bills);
+  const incomes = useAppStore((s) => s.incomes);
+  const plans = useAppStore((s) => s.plans);
+  const today = useToday();
+  const key = useMemo(() => {
+    const [y, m, d] = today.split("-").map(Number);
+    const back = new Date(y, m - 1, d - SAFE_LOOK_BACK_DAYS);
+    const monthStart = new Date(y, m - 1, 1);
+    return (back < monthStart ? back : monthStart).toISOString();
+  }, [today]);
+  const [loaded, setLoaded] = useState<{ key: string; txns: Transaction[] } | null>(null);
+  useEffect(() => subscribeEntriesSince(new Date(key), (txns) => setLoaded({ key, txns })), [key]);
+  const entries = loaded?.key === key ? loaded.txns : null;
+  const keepAside = (plans.find((p) => p.id === "main") ?? plans[0])?.keepAside ?? 0;
+  return useMemo(
+    () => (entries ? safeToSpend({ accounts, bills, incomes, entries, keepAside, now: new Date() }) : null),
+    // `today` starts it over on a new day.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accounts, bills, incomes, entries, keepAside, today],
+  );
 }
 
 /** Every entry dated in the given year, kept live, for the year in review. Null while loading. */

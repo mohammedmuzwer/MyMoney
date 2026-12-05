@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type {
   Account,
-  Budget,
+  Budget, SpendPlan,
   CustomCategory,
   Goal,
   IncomeSource,
@@ -50,6 +50,8 @@ type Collections = {
   categories: CustomCategory[];
   /** Monthly limits per category (This month → Where it went). */
   budgets: Budget[];
+  /** Safe to spend settings: one document, "main". */
+  plans: SpendPlan[];
 };
 
 interface AppState extends Collections {
@@ -91,6 +93,7 @@ const emptyCollections: Collections = {
   labels: [],
   categories: [],
   budgets: [],
+  plans: [],
 };
 
 export const useAppStore = create<AppState>((set) => ({

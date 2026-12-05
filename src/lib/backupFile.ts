@@ -16,6 +16,7 @@ export const BACKUP_COLLECTIONS = [
   "meta",
   "categories",
   "budgets",
+  "plans",
   "labels",
   "goals",
   "incomeSources",

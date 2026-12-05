@@ -278,6 +278,14 @@ export interface CustomCategory {
 }
 
 /** A monthly spending limit for one category: "Food, ₹6,000 a month". */
+/** Safe to spend settings (users/{uid}/plans/main): what to leave untouched. */
+export interface SpendPlan {
+  id: string;
+  /** Money kept aside: Safe to spend never counts it. */
+  keepAside: number;
+  updatedAt: string;
+}
+
 export interface Budget {
   id: string;
   /** The category's name, as entries carry it. */

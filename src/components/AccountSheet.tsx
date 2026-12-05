@@ -9,7 +9,7 @@ import { activeTopUp, plannedTopUps } from "../lib/topUp";
 import { ACCOUNT_TYPE_LABEL, exactRupees, monthLabel, ordinal, rupees } from "../lib/format";
 import type { Account } from "../lib/types";
 import { cardLimitLeft, cardLimitText } from "../lib/wealthMath";
-import { Button, Money, Sheet, Spinner } from "./ui";
+import { Button, Money, Sheet, SkeletonRows } from "./ui";
 import { cx } from "./styles";
 import { EntryList } from "./entries";
 
@@ -199,7 +199,7 @@ function AccountDetails({ acc, onEdit }: { acc: Account; onEdit: (a: Account) =>
       <div>
         <p className="mb-1 px-1 text-[13px] font-medium text-ink-3">Entries in {monthName}</p>
         {entries === null ? (
-          <Spinner />
+          <SkeletonRows count={4} />
         ) : flow.entries.length === 0 ? (
           <p className="py-4 text-center text-sm text-ink-3">Nothing in or out of {acc.name} yet.</p>
         ) : (

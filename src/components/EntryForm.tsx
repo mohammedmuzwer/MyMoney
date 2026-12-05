@@ -239,6 +239,7 @@ function EntryFormBody({
           await addUpcomingBill(recurringFromEntry(entry, { frequency: repeatEvery, everyDays: days, autoPay }));
         }
       }
+      useAppStore.getState().showToast(edit ? "Changes saved" : "Saved");
       onDone();
     } catch (e) {
       console.error("Save entry failed", e);
@@ -252,6 +253,7 @@ function EntryFormBody({
     setSaving(true);
     try {
       await deleteEntry(edit);
+      useAppStore.getState().showToast("Deleted");
       onDone();
     } catch (e) {
       console.error("Delete entry failed", e);

@@ -8,7 +8,7 @@ import { forecastMonths, suggestIncome, type Forecast, type ForecastLine } from 
 import { exactRupees, monthLabel } from "../lib/format";
 import type { Transaction } from "../lib/types";
 import { IncomeForm } from "../screens/settings/IncomeForm";
-import { Button, Card, CardHeader, EmptyState, Money, Segmented, Spinner } from "./ui";
+import { Button, Card, CardHeader, EmptyState, Money, Segmented, Skeleton } from "./ui";
 import { cx } from "./styles";
 import { smoothPath } from "./chartPath";
 import { TopUpChance } from "./TopUpChance";
@@ -59,7 +59,7 @@ export function NextMonths({ entries }: { entries: Transaction[] | null }) {
     return (
       <Card>
         <CardHeader title="Balance forecast" />
-        <Spinner />
+        <Skeleton className="h-44 w-full rounded-2xl" />
       </Card>
     );
   }
@@ -212,7 +212,7 @@ function BalanceChart({ points, sel, onPick }: { points: Point[]; sel: number; o
         className="relative cursor-crosshair touch-pan-y select-none rounded-xl focus-visible:outline-offset-4"
         style={{ height: PLOT_H }}
       >
-        <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${PLOT_H}`} preserveAspectRatio="none" aria-hidden="true">
+        <svg className="animate-reveal absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${PLOT_H}`} preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id={`${uid}-fill`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" style={{ stopColor: "var(--accent)", stopOpacity: 0.16 }} />
@@ -260,11 +260,11 @@ function BalanceChart({ points, sel, onPick }: { points: Point[]; sel: number; o
             key={i}
             aria-hidden="true"
             className={cx(
-              "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[var(--surface)] transition-[width,height] duration-150",
+              "animate-fade pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[var(--surface)] transition-[width,height] duration-150",
               i === sel ? "h-3.5 w-3.5" : "h-2 w-2",
               points[i].value < 0 ? "bg-danger" : "bg-accent",
             )}
-            style={{ left: `${pt.x}%`, top: pt.y }}
+            style={{ left: `${pt.x}%`, top: pt.y, animationDelay: `${150 + (i / Math.max(1, n - 1)) * 650}ms` }}
           />
         ))}
       </div>
@@ -576,11 +576,11 @@ function MonthByMonth({ forecast, sel, onPick }: { forecast: Forecast; sel: numb
                   </span>
                   <span className="mt-1.5 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
                     <span className="h-1.5 overflow-hidden rounded-r-[3px]">
-                      <span className="block h-full rounded-r-[3px]" style={{ width: bar(m.income), background: "var(--flow-in)" }} />
+                      <span className="animate-grow-x block h-full rounded-r-[3px]" style={{ width: bar(m.income), background: "var(--flow-in)" }} />
                     </span>
                     <Money value={m.income} sign="+" className="text-[12px] text-ink-2" />
                     <span className="h-1.5 overflow-hidden rounded-r-[3px]">
-                      <span className="block h-full rounded-r-[3px]" style={{ width: bar(m.out), background: "var(--flow-out)" }} />
+                      <span className="animate-grow-x block h-full rounded-r-[3px]" style={{ width: bar(m.out), background: "var(--flow-out)", animationDelay: "80ms" }} />
                     </span>
                     <Money value={m.out} sign="−" className="text-[12px] text-ink-2" />
                   </span>

@@ -6,7 +6,7 @@ import { saveKeepAside } from "../lib/plans";
 import type { SafeToSpend } from "../lib/safeToSpend";
 import { exactRupees, parseAmount, rupees, shortDate } from "../lib/format";
 import { IncomeForm } from "../screens/settings/IncomeForm";
-import { Button, Field, Money, MoneyInput, Sheet } from "./ui";
+import { Button, Field, Money, MoneyInput, Sheet, Skeleton } from "./ui";
 import { cx } from "./styles";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -27,7 +27,7 @@ export function SafeToSpendCard() {
   const [planOpen, setPlanOpen] = useState(false);
   const [addingIncome, setAddingIncome] = useState(false);
 
-  if (!s) return <div className="mb-4 h-[172px] animate-pulse rounded-card border border-line bg-surface shadow-card" aria-hidden="true" />;
+  if (!s) return <Skeleton className="mb-4 h-[172px] rounded-card" />;
 
   const over = s.leftToday < 0;
   const short = s.perDay <= 0;
@@ -43,6 +43,7 @@ export function SafeToSpendCard() {
           </p>
           <Money
             value={short ? 0 : over ? Math.ceil(-s.leftToday - 1e-9) : whole(s.leftToday)}
+            animate
             tone="inherit"
             className={cx("figure mt-1.5 block text-[40px] leading-none sm:text-[46px]", over || short ? "text-danger" : "text-ink")}
           />
@@ -55,7 +56,7 @@ export function SafeToSpendCard() {
       {/* Today: what's gone out of today's amount. */}
       <div className="mt-4 h-2 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
         <div
-          className={cx("h-full rounded-full transition-[width] duration-700 ease-out", over || short ? "bg-danger" : "bg-accent")}
+          className={cx("animate-grow-x h-full rounded-full transition-[width] duration-700 ease-out", over || short ? "bg-danger" : "bg-accent")}
           style={{ width: `${used * 100}%` }}
         />
       </div>
@@ -206,6 +207,7 @@ function KeepAside({ s }: { s: SafeToSpend }) {
     if (!valid) return;
     saveKeepAside(value.trim() === "" ? 0 : Math.round(amount * 100) / 100);
     setEditing(false);
+    useAppStore.getState().showToast("Saved");
   };
   return (
     <div className="border-t border-line pb-2">

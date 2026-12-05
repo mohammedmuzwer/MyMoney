@@ -75,7 +75,7 @@ export function EntryRow({ t, onOpen, showDate }: { t: Transaction; onOpen?: (t:
       disabled={!editable}
       className={cx(
         "flex w-full items-center gap-3 px-1 py-3 text-left",
-        editable && "rounded-2xl transition-colors hover:bg-surface-2",
+        editable && "rounded-2xl transition-[background-color,transform] duration-150 hover:bg-surface-2 active:scale-[0.985] active:bg-surface-2",
       )}
     >
       <span

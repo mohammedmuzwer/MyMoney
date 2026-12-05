@@ -9,6 +9,7 @@ import EntryForm from "./EntryForm";
 import WithdrawSheet from "./WithdrawSheet";
 import { BrandMark } from "./BrandMark";
 import { PullToRefresh } from "./PullToRefresh";
+import { Toast } from "./Toast";
 
 const NAV = [
   { to: "/", label: "This month", short: "Month", icon: CalendarDays },
@@ -43,7 +44,8 @@ function ThemeSwitch() {
 export default function AppShell() {
   const openEntry = useAppStore((s) => s.openEntry);
   // The year in review is opened from This month, so that tab stays lit.
-  const onYear = useLocation().pathname.startsWith("/year");
+  const { pathname } = useLocation();
+  const onYear = pathname.startsWith("/year");
   const lit = (to: string, isActive: boolean) => isActive || (to === "/" && onYear);
   useDailyPayments();
   useAutoPayments();
@@ -84,7 +86,10 @@ export default function AppShell() {
       <PullToRefresh>
         <main className="pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-14 lg:pl-64">
           <div className="mx-auto w-full max-w-5xl px-4 pt-5 sm:px-6 lg:px-10 lg:pt-9">
-            <Outlet />
+            {/* Each screen rises in as you go to it. */}
+            <div key={pathname} className="animate-page">
+              <Outlet />
+            </div>
           </div>
         </main>
       </PullToRefresh>
@@ -116,14 +121,14 @@ export default function AppShell() {
                 end={item.to === "/"}
                 className={({ isActive }) =>
                   cx(
-                    "group flex flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-semibold transition-colors",
+                    "group flex flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-semibold transition-[color,transform] duration-150 active:scale-95",
                     lit(item.to, isActive) ? "text-accent" : "text-ink-3",
                   )
                 }
               >
                 {({ isActive }) => (
                   <>
-                    <span className={cx("flex h-8 w-14 items-center justify-center rounded-full transition-colors", lit(item.to, isActive) && "bg-accent-bg")}>
+                    <span className={cx("flex h-8 w-14 items-center justify-center rounded-full transition-colors duration-300", lit(item.to, isActive) && "bg-accent-bg")}>
                       <item.icon className="h-5 w-5" />
                     </span>
                     {item.short}
@@ -136,6 +141,7 @@ export default function AppShell() {
       </nav>
 
       <EntryForm />
+      <Toast />
       <WithdrawSheet />
     </div>
   );

@@ -60,6 +60,13 @@ interface AppState extends Collections {
   loaded: boolean;
   /** The month shown on This month and Entries. */
   month: { year: number; month: number };
+  /** How many times the month has been changed, and which way last (1 later, −1 earlier): the slide's direction. */
+  monthMoves: number;
+  monthDir: 1 | -1;
+  /** A short note after saving ("Saved"), shown for a moment; `id` restarts it. */
+  toast: { id: number; text: string } | null;
+  showToast: (text: string) => void;
+  hideToast: (id: number) => void;
   entryForm: { open: boolean; edit: Transaction | null; preset: EntryPreset | null };
   /** Taking money out of an investment: a new one (from a holding) or one to change. */
   withdrawForm: { open: boolean; edit: Transaction | null; investmentId: string | null };
@@ -101,6 +108,11 @@ export const useAppStore = create<AppState>((set) => ({
   user: null,
   loaded: false,
   month: thisMonth(),
+  monthMoves: 0,
+  monthDir: 1,
+  toast: null,
+  showToast: (text) => set(({ toast }) => ({ toast: { id: (toast?.id ?? 0) + 1, text } })),
+  hideToast: (id) => set(({ toast }) => (toast?.id === id ? { toast: null } : {})),
   entryForm: { open: false, edit: null, preset: null },
   withdrawForm: { open: false, edit: null, investmentId: null },
 
@@ -108,14 +120,14 @@ export const useAppStore = create<AppState>((set) => ({
   setCollection: (key, value) => set({ [key]: value } as Partial<AppState>),
   setLoaded: (loaded) => set({ loaded }),
   shiftMonth: (step) =>
-    set(({ month }) => {
+    set(({ month, monthMoves }) => {
       const d = new Date(month.year, month.month + step, 1);
       const now = thisMonth();
       // Never move past the current month.
       if (d.getFullYear() * 12 + d.getMonth() > now.year * 12 + now.month) return {};
-      return { month: { year: d.getFullYear(), month: d.getMonth() } };
+      return { month: { year: d.getFullYear(), month: d.getMonth() }, monthMoves: monthMoves + 1, monthDir: step > 0 ? 1 : -1 };
     }),
-  goToCurrentMonth: () => set({ month: thisMonth() }),
+  goToCurrentMonth: () => set(({ monthMoves }) => ({ month: thisMonth(), monthMoves: monthMoves + 1, monthDir: 1 })),
   openEntry: (preset) => set({ entryForm: { open: true, edit: null, preset: preset ?? null } }),
   editEntry: (t) =>
     t.type === "withdraw"

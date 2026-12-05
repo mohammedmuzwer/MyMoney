@@ -16,12 +16,13 @@ import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
 import { MonthByMonth } from "../components/MonthByMonth";
 import { MoneyIn, SummaryCard } from "../components/SummaryCard";
 import { SafeToSpendCard } from "../components/SafeToSpend";
+import { MonthSlide } from "../components/MonthSlide";
 import { changeFrom, comparedSpending, comparisonFor, comparisonLabel, hasMoney, monthTotals } from "../lib/trendMath";
 import { cardLimitLeft, netWorthParts } from "../lib/wealth";
 import { compactRupees, exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
 import { MonthSwitcher, EntryList } from "../components/entries";
 import { AccountForm } from "./settings/AccountForm";
-import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, Sheet, Spinner } from "../components/ui";
+import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, ScreenSkeleton, Sheet, SkeletonBars, SkeletonRows } from "../components/ui";
 import { cx } from "../components/styles";
 
 export default function MonthScreen() {
@@ -58,7 +59,7 @@ export default function MonthScreen() {
   const worth = netWorthParts(accounts, investments, loans);
   const monthName = monthLabel(month.year, month.month).split(" ")[0];
 
-  if (!loaded) return <Spinner />;
+  if (!loaded) return <ScreenSkeleton />;
 
   if (accounts.length === 0) {
     return (
@@ -90,6 +91,7 @@ export default function MonthScreen() {
         </Link>
       </header>
 
+      <MonthSlide>
       {noIncomeYet && (
         <div className="mb-4 flex items-center gap-3 rounded-card border border-line bg-income-bg px-4 py-3">
           <Briefcase className="h-5 w-5 shrink-0 text-income" />
@@ -125,7 +127,7 @@ export default function MonthScreen() {
       )}
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <WhereItWent summary={summary} compare={compare} />
+        <WhereItWent summary={summary} compare={compare} loading={entries === null} />
         <DueThisMonth entries={entries} />
         {months && months.filter(hasMoney).length >= 2 && (
           <MonthByMonth
@@ -140,7 +142,7 @@ export default function MonthScreen() {
           />
         )}
         {isCurrentMonth(month) && <NextMonths entries={entries} />}
-        <MoneyIn summary={summary} />
+        <MoneyIn summary={summary} loading={entries === null} />
         <Card>
           <CardHeader
             title="Recent entries"
@@ -151,7 +153,7 @@ export default function MonthScreen() {
             }
           />
           {entries === null ? (
-            <Spinner />
+            <SkeletonRows count={4} />
           ) : entries.length === 0 ? (
             <p className="py-6 text-center text-sm text-ink-3">Nothing logged in {monthName} yet.</p>
           ) : (
@@ -159,6 +161,8 @@ export default function MonthScreen() {
           )}
         </Card>
       </div>
+
+      </MonthSlide>
 
       <AccountSheet account={checking} onClose={() => setChecking(null)} onEdit={setEditingAccount} />
       <AccountForm open={!!editingAccount} onClose={() => setEditingAccount(null)} account={editingAccount} />
@@ -182,7 +186,7 @@ function AccountTiles({ accounts, onOpen }: { accounts: Account[]; onOpen: (a: A
             <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.color || "var(--text-3)" }} />
             <span className="truncate">{a.name}</span>
           </span>
-          <Money value={a.balance} exact tone={a.balance < 0 ? "expense" : "neutral"} className="figure mt-1 block text-[21px] leading-tight" />
+          <Money value={a.balance} exact animate tone={a.balance < 0 ? "expense" : "neutral"} className="figure mt-1 block text-[21px] leading-tight" />
           {cardLimitLeft(a) !== null && (
             <span className="mt-0.5 block truncate text-[12px] text-ink-3">
               <Money value={cardLimitLeft(a) ?? 0} exact /> left to spend
@@ -202,7 +206,7 @@ function AccountTiles({ accounts, onOpen }: { accounts: Account[]; onOpen: (a: A
 /** Spending in the period compared with (see lib/trendMath), and what to call it. */
 type Compare = { before: Map<string, number>; label: string } | null;
 
-function WhereItWent({ summary, compare }: { summary: ReturnType<typeof summarize>; compare: Compare }) {
+function WhereItWent({ summary, compare, loading }: { summary: ReturnType<typeof summarize>; compare: Compare; loading: boolean }) {
   const custom = useAppStore((s) => s.categories);
   const budgets = useAppStore((s) => s.budgets);
   const month = useAppStore((s) => s.month);
@@ -227,7 +231,9 @@ function WhereItWent({ summary, compare }: { summary: ReturnType<typeof summariz
           ) : undefined
         }
       />
-      {rows.length === 0 && rest === 0 ? (
+      {loading ? (
+        <SkeletonBars count={4} />
+      ) : rows.length === 0 && rest === 0 ? (
         <p className="py-6 text-center text-sm text-ink-3">No spending logged.</p>
       ) : (
         <ul className="-mx-2 flex flex-col gap-0.5">
@@ -256,7 +262,7 @@ function WhereItWent({ summary, compare }: { summary: ReturnType<typeof summariz
                 </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-                <div className="h-full rounded-full bg-ink-3" style={{ width: `${(rest / max) * 100}%` }} />
+                <div className="animate-grow-x h-full rounded-full bg-ink-3" style={{ width: `${(rest / max) * 100}%` }} />
               </div>
             </li>
           )}
@@ -310,7 +316,7 @@ function SpendingItem({
           (change ? `, ${rupees(Math.abs(change))} ${change > 0 ? "more" : "less"} than ${compareLabel}` : "") +
           (line ? ". Change the budget" : ". Set a budget")
         }
-        className="block w-full rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-2"
+        className="block w-full rounded-xl px-2 py-1.5 text-left transition-[background-color,transform] duration-150 hover:bg-surface-2 active:scale-[0.985] active:bg-surface-2"
       >
         <span className="mb-1 flex items-center justify-between gap-2 text-sm">
           <span className="flex min-w-0 items-center gap-2">
@@ -330,7 +336,7 @@ function SpendingItem({
         </span>
         <span className="block h-1.5 overflow-hidden rounded-full bg-surface-2">
           <span
-            className={cx("block h-full rounded-full", line?.status === "over" && "bg-danger", line?.status === "near" && "bg-warning")}
+            className={cx("animate-grow-x block h-full rounded-full", line?.status === "over" && "bg-danger", line?.status === "near" && "bg-warning")}
             style={{ width: `${width}%`, background: !line || line.status === "ok" ? look.color : undefined }}
           />
         </span>
@@ -375,6 +381,7 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
     try {
       await markBillPaid(item.bill, acc, item.due, item.spent > 0 ? item.left : undefined);
       setPaying(null);
+      useAppStore.getState().showToast("Marked paid");
     } catch (e) {
       console.error("Mark paid failed", e);
       setError("Couldn't mark it paid. Try again.");

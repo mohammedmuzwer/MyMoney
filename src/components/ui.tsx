@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes } from "react";
 import { X, Loader2 } from "lucide-react";
 import { exactRupees, rupees } from "../lib/format";
 import type { Account } from "../lib/types";
@@ -142,12 +142,75 @@ export function Spinner({ label = "Loading" }: { label?: string }) {
   );
 }
 
+/** A soft placeholder block while data loads (see .skeleton in index.css). */
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cx("skeleton rounded-lg", className)} aria-hidden="true" />;
+}
+
+/** Placeholder rows shaped like entries, while a list loads. */
+export function SkeletonRows({ count = 4 }: { count?: number }) {
+  return (
+    <div role="status" aria-label="Loading" className="flex flex-col">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 px-1 py-3">
+          <Skeleton className="h-11 w-11 shrink-0 rounded-2xl" />
+          <div className="min-w-0 flex-1">
+            <Skeleton className="h-3.5" />
+            <Skeleton className="mt-2 h-3 w-2/5" />
+          </div>
+          <Skeleton className="h-4 w-16 shrink-0" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Placeholder bars, while a breakdown like Where it went loads. */
+export function SkeletonBars({ count = 4 }: { count?: number }) {
+  return (
+    <div role="status" aria-label="Loading" className="flex flex-col gap-4 py-1">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i}>
+          <div className="flex justify-between gap-3">
+            <Skeleton className="h-3.5 w-28" />
+            <Skeleton className="h-3.5 w-16" />
+          </div>
+          <Skeleton className="mt-2 h-1.5 rounded-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A screen's shape while it loads: a big card, tiles, then cards. */
+export function ScreenSkeleton({ header = true }: { header?: boolean }) {
+  return (
+    <div role="status" aria-label="Loading">
+      {header && <Skeleton className="mb-5 h-10 w-52 rounded-full" />}
+      <Skeleton className="h-[248px] w-full rounded-[26px]" />
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-[86px] rounded-card" />
+        ))}
+      </div>
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {[0, 1].map((i) => (
+          <div key={i} className="rounded-card border border-line bg-surface p-[18px] shadow-card sm:p-6">
+            <Skeleton className="h-4 w-32" />
+            <SkeletonBars count={3} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ProgressBar({ value, tone = "ink" }: { value: number; tone?: "ink" | "income" | "invest" | "expense" }) {
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
       <div
         className={cx(
-          "h-full rounded-full transition-all",
+          "animate-grow-x h-full rounded-full transition-[width] duration-500 ease-out",
           tone === "ink" && "bg-accent",
           tone === "income" && "bg-income",
           tone === "invest" && "bg-invest",
@@ -161,22 +224,63 @@ export function ProgressBar({ value, tone = "ink" }: { value: number; tone?: "in
 
 // ─── Money ────────────────────────────────────────
 
-/** An amount in rupees. `sign` adds + / −; `exact` keeps the paise on big amounts. */
-export function Money({
-  value,
-  sign,
-  tone = "neutral",
-  exact,
-  className,
-}: {
+const reduceMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * A number easing to `target`: up from 0 when it first shows, then from
+ * where it was to each new value. Straight to it with Reduce Motion on.
+ */
+function useCountUp(target: number, duration = 750) {
+  const [shown, setShown] = useState(() => (reduceMotion() || !Number.isFinite(target) ? target : 0));
+  const at = useRef(shown);
+  useEffect(() => {
+    const from = at.current;
+    if (from === target) return;
+    const length = reduceMotion() || !Number.isFinite(target) ? 0 : duration;
+    let frame = 0;
+    let start = 0;
+    const step = (now: number) => {
+      if (!start) start = now;
+      const t = length ? Math.min(1, (now - start) / length) : 1;
+      const v = t >= 1 ? target : from + (target - from) * (1 - (1 - t) ** 3);
+      at.current = v;
+      setShown(v);
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target, duration]);
+  return shown;
+}
+
+type MoneyProps = {
   value: number;
   sign?: "+" | "−" | "auto";
   tone?: Tone;
   exact?: boolean;
   className?: string;
-}) {
-  const prefix = sign === "auto" ? (value < 0 ? "−" : "") : sign ?? (value < 0 ? "−" : "");
-  return <span className={cx("num", toneClass(tone), className)}>{prefix}{exact ? exactRupees(value) : rupees(value)}</span>;
+  /** Count up to the amount when it shows or changes: for the big figures. */
+  animate?: boolean;
+};
+
+const moneyPrefix = (value: number, sign: MoneyProps["sign"]) => (sign === "auto" || sign === undefined ? (value < 0 ? "−" : "") : sign);
+
+/** An amount in rupees. `sign` adds + / −; `exact` keeps the paise on big amounts. */
+export function Money({ value, sign, tone = "neutral", exact, className, animate }: MoneyProps) {
+  if (animate) return <CountingMoney value={value} sign={sign} exact={exact} className={cx("num", toneClass(tone), className)} />;
+  return <span className={cx("num", toneClass(tone), className)}>{moneyPrefix(value, sign)}{exact ? exactRupees(value) : rupees(value)}</span>;
+}
+
+function CountingMoney({ value, sign, exact, className }: Pick<MoneyProps, "value" | "sign" | "exact" | "className">) {
+  const v = useCountUp(value);
+  // Whole rupees on the way; the paise (when asked for) once it lands.
+  const shown = v === value ? value : Math.round(v);
+  return (
+    <span className={className}>
+      {moneyPrefix(shown, sign)}
+      {exact && v === value ? exactRupees(value) : rupees(shown)}
+    </span>
+  );
 }
 
 // ─── Sheet (bottom panel on phones, dialog on larger screens) ─────
@@ -198,6 +302,13 @@ function lockPageScroll() {
   };
 }
 
+/** How long a panel takes to slide away before it's gone. */
+const SHEET_OUT_MS = 260;
+/** Dragged down this far, or flicked down, a panel closes. */
+const DRAG_CLOSE_PX = 110;
+
+type SheetContent = { title: ReactNode; children: ReactNode; footer?: ReactNode };
+
 export function Sheet({
   open,
   onClose,
@@ -213,6 +324,30 @@ export function Sheet({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  // What's shown, kept while the panel slides away: callers often clear what's
+  // inside as they close it ({editing && <Form />}).
+  const [shown, setShown] = useState<SheetContent | null>(null);
+  // Closed by dragging it down: it carries on down from where it was let go.
+  const [flung, setFlung] = useState(false);
+  // How far it's being dragged down, while it is.
+  const [dragY, setDragY] = useState<number | null>(null);
+  if (open && (shown === null || shown.title !== title || shown.children !== children || shown.footer !== footer)) {
+    setShown({ title, children, footer });
+    if (flung) setFlung(false);
+  }
+  const closing = !open && shown !== null;
+  useEffect(() => {
+    if (!closing) return;
+    const t = setTimeout(
+      () => {
+        setShown(null);
+        setFlung(false);
+      },
+      reduceMotion() ? 0 : SHEET_OUT_MS,
+    );
+    return () => clearTimeout(t);
+  }, [closing]);
+
   // The page behind stays still while any sheet is open (see lockPageScroll).
   useEffect(() => (open ? lockPageScroll() : undefined), [open]);
   // Escape closes it. Kept apart from the lock, so a new onClose each render doesn't touch it.
@@ -227,26 +362,82 @@ export function Sheet({
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
-  if (!open) return null;
+  // Drag down by the top bar to close, on phones.
+  const drag = useRef<{ id: number; y0: number; y: number; t: number; v: number } | null>(null);
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!open || e.button !== 0 || !window.matchMedia("(max-width: 639.98px)").matches) return;
+    if ((e.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+    drag.current = { id: e.pointerId, y0: e.clientY, y: e.clientY, t: e.timeStamp, v: 0 };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    const dt = Math.max(1, e.timeStamp - d.t);
+    d.v = 0.6 * ((e.clientY - d.y) / dt) + 0.4 * d.v;
+    d.y = e.clientY;
+    d.t = e.timeStamp;
+    setDragY(Math.max(0, e.clientY - d.y0));
+  };
+  const onPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    drag.current = null;
+    const dy = Math.max(0, d.y - d.y0);
+    setDragY(null);
+    if (e.type === "pointerup" && (dy > DRAG_CLOSE_PX || (dy > 40 && d.v > 0.5))) {
+      setFlung(true);
+      close.current();
+    }
+  };
+
+  if (!shown) return null;
+  const dragging = dragY !== null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true">
-      <div className="animate-fade absolute inset-0 touch-none bg-[var(--overlay)] backdrop-blur-[3px]" onClick={onClose} />
+    <div
+      className={cx("fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6", closing && "pointer-events-none")}
+      role="dialog"
+      aria-modal="true"
+      aria-hidden={closing || undefined}
+    >
       <div
-        className={cx(
-          "animate-sheet relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-[28px] border border-b-0 border-line bg-surface shadow-sheet sm:max-h-[86vh] sm:rounded-[28px] sm:border-b sm:shadow-dialog",
-          wide ? "sm:max-w-2xl" : "sm:max-w-lg",
-        )}
+        className={cx("absolute inset-0 touch-none bg-[var(--overlay)] backdrop-blur-[3px]", closing ? "animate-fade-out" : "animate-fade")}
+        style={dragging ? { opacity: Math.max(0.25, 1 - dragY / 500) } : undefined}
+        onClick={onClose}
+      />
+      {/* Moves with a drag; the panel inside does the sliding in and out. */}
+      <div
+        className={cx("relative flex w-full justify-center", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}
+        style={{
+          transform: flung ? "translateY(100%)" : dragging ? `translateY(${dragY}px)` : undefined,
+          transition: dragging ? "none" : flung ? `transform ${SHEET_OUT_MS - 20}ms cubic-bezier(0.4, 0, 1, 1)` : "transform 380ms var(--ease-sheet)",
+        }}
       >
-        <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-surface-3 sm:hidden" />
-        <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-3 sm:px-6 sm:pt-6">
-          <h2 className="figure min-w-0 truncate text-[22px] leading-tight text-ink">{title}</h2>
-          <IconButton label="Close" onClick={onClose}>
-            <X className="h-5 w-5" />
-          </IconButton>
+        <div
+          className={cx(
+            "relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-[28px] border border-b-0 border-line bg-surface shadow-sheet sm:max-h-[86vh] sm:rounded-[28px] sm:border-b sm:shadow-dialog",
+            closing ? !flung && "animate-sheet-out" : "animate-sheet",
+          )}
+        >
+          <div
+            className="touch-none select-none sm:touch-auto sm:select-auto"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerEnd}
+            onPointerCancel={onPointerEnd}
+          >
+            <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-surface-3 sm:hidden" />
+            <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-3 sm:px-6 sm:pt-6">
+              <h2 className="figure min-w-0 truncate text-[22px] leading-tight text-ink">{shown.title}</h2>
+              <IconButton label="Close" onClick={onClose}>
+                <X className="h-5 w-5" />
+              </IconButton>
+            </div>
+          </div>
+          {/* Scrolls up and down only, and never drags the page behind with it. */}
+          <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 pb-5 sm:px-6 sm:pb-6">{shown.children}</div>
+          {shown.footer && <div className="pb-safe border-t border-line px-5 py-3 sm:px-6">{shown.footer}</div>}
         </div>
-        {/* Scrolls up and down only, and never drags the page behind with it. */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 pb-5 sm:px-6 sm:pb-6">{children}</div>
-        {footer && <div className="pb-safe border-t border-line px-5 py-3 sm:px-6">{footer}</div>}
       </div>
     </div>
   );

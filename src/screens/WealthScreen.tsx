@@ -22,7 +22,7 @@ import { AccountSheet } from "../components/AccountSheet";
 import { WealthForecast } from "../components/WealthForecast";
 import { ACCOUNT_TYPE_LABEL } from "../lib/format";
 import { GoalForm, InsuranceForm, InvestmentForm, LoanForm } from "./wealth/forms";
-import { Button, Card, CardHeader, Chip, EmptyState, IconButton, Money, PageHeader, ProgressBar, Spinner } from "../components/ui";
+import { Button, Card, CardHeader, Chip, EmptyState, IconButton, Money, PageHeader, ProgressBar, ScreenSkeleton } from "../components/ui";
 import { cx } from "../components/styles";
 
 type Editing =
@@ -44,7 +44,7 @@ export default function WealthScreen() {
   const [checking, setChecking] = useState<Account | null>(null);
   const close = () => setEditing(null);
 
-  if (!loaded) return <Spinner />;
+  if (!loaded) return <ScreenSkeleton />;
   const worth = netWorthParts(accounts, investments, loans);
 
   return (
@@ -53,7 +53,7 @@ export default function WealthScreen() {
 
       <section className="hero mb-4 rounded-[26px] p-5 sm:p-7">
         <p className="text-[13px] font-semibold tracking-[0.02em] text-on-hero-2">Net worth</p>
-        <Money value={worth.total} tone="inherit" className="figure mt-2 block text-[44px] leading-none text-on-hero sm:text-[52px]" />
+        <Money value={worth.total} animate tone="inherit" className="figure mt-2 block text-[44px] leading-none text-on-hero sm:text-[52px]" />
         <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
           <Part label="In accounts" value={worth.cash} exact dot="bg-hero-gold" />
           <Part label="Investments" value={worth.invested} dot="bg-hero-invest" />
@@ -93,7 +93,7 @@ function Part({ label, value, exact, dot }: { label: string; value: number; exac
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
         {label}
       </p>
-      <Money value={value} exact={exact} tone="inherit" className="figure text-[20px] text-on-hero sm:mt-0.5 sm:block sm:text-[22px]" />
+      <Money value={value} exact={exact} animate tone="inherit" className="figure text-[20px] text-on-hero sm:mt-0.5 sm:block sm:text-[22px]" />
     </div>
   );
 }

@@ -8,7 +8,7 @@ import { GROWTH, PRICE_RISE, inTodaysMoney, wealthForecast, type WealthForecast 
 import { INVESTMENT_TYPES, isSip, monthOf, sipEndDate } from "../lib/wealthMath";
 import { compactRupees, monthLabel, rupees } from "../lib/format";
 import type { Investment } from "../lib/types";
-import { Card, CardHeader, EmptyState, Money, Segmented, Spinner } from "./ui";
+import { Card, CardHeader, EmptyState, Money, Segmented, Skeleton } from "./ui";
 import { cx } from "./styles";
 import { smoothPath } from "./chartPath";
 
@@ -84,7 +84,7 @@ export function WealthForecast() {
     return (
       <Card className="mb-4">
         {header}
-        <Spinner />
+        <Skeleton className="h-44 w-full rounded-2xl" />
       </Card>
     );
   }
@@ -204,7 +204,7 @@ function WealthChart({ points, sel, onPick }: { points: WealthPoint[]; sel: numb
         className="relative cursor-crosshair touch-pan-y select-none rounded-xl focus-visible:outline-offset-4"
         style={{ height: PLOT_H }}
       >
-        <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${PLOT_H}`} preserveAspectRatio="none" aria-hidden="true">
+        <svg className="animate-reveal absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${PLOT_H}`} preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id={`${uid}-band`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" style={{ stopColor: "var(--accent)", stopOpacity: 0.2 }} />
@@ -231,10 +231,10 @@ function WealthChart({ points, sel, onPick }: { points: WealthPoint[]; sel: numb
             key={i}
             aria-hidden="true"
             className={cx(
-              "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent ring-2 ring-[var(--surface)] transition-[width,height] duration-150",
+              "animate-fade pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent ring-2 ring-[var(--surface)] transition-[width,height] duration-150",
               i === sel ? "h-3.5 w-3.5" : n > 12 ? "h-1.5 w-1.5" : "h-2 w-2",
             )}
-            style={{ left: `${pt.x}%`, top: pt.y }}
+            style={{ left: `${pt.x}%`, top: pt.y, animationDelay: `${150 + (i / Math.max(1, n - 1)) * 650}ms` }}
           />
         ))}
       </div>

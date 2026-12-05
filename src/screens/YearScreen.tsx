@@ -12,7 +12,7 @@ import { pct, rupees, shortDate } from "../lib/format";
 import { MonthByMonth } from "../components/MonthByMonth";
 import { MoneyIn, SummaryCard } from "../components/SummaryCard";
 import { EntryRow } from "../components/entries";
-import { Card, CardHeader, EmptyState, IconButton, Money, Spinner } from "../components/ui";
+import { Card, CardHeader, EmptyState, IconButton, Money, ScreenSkeleton } from "../components/ui";
 
 /** The earliest year the switcher goes back to. */
 const FIRST_YEAR = 2020;
@@ -60,7 +60,7 @@ export default function YearScreen() {
       </header>
 
       {!loaded || loading ? (
-        <Spinner />
+        <ScreenSkeleton header={false} />
       ) : review.count === 0 ? (
         <Card className="mx-auto max-w-md">
           <EmptyState
@@ -171,7 +171,7 @@ function YearSpending({ review }: { review: YearReview }) {
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-        <div className="h-full rounded-full" style={{ width: `${(amount / max) * 100}%`, background: color }} />
+        <div className="animate-grow-x h-full rounded-full" style={{ width: `${(amount / max) * 100}%`, background: color }} />
       </div>
     </li>
   );

@@ -3,7 +3,7 @@ import { useAppStore } from "../lib/store";
 import { lookupCategory } from "../lib/categories";
 import { pct, rupees } from "../lib/format";
 import type { MonthSummary } from "../lib/entries";
-import { Card, CardHeader, Money } from "./ui";
+import { Card, CardHeader, Money, SkeletonBars } from "./ui";
 import { cx } from "./styles";
 
 /**
@@ -39,14 +39,15 @@ export function SummaryCard({
       </div>
       <Money
         value={left}
+        animate
         tone="inherit"
         className={cx("figure mt-2 block text-[44px] leading-none sm:text-[52px]", left < 0 ? "text-hero-spent" : "text-on-hero")}
       />
       {/* Where the income went: spent, invested, and what's left (gold). */}
       <div className="my-5 flex h-1.5 gap-[3px] overflow-hidden rounded-full bg-hero-track" aria-hidden="true">
-        <div className="rounded-full bg-hero-spent" style={{ width: w(spent) }} />
-        <div className="rounded-full bg-hero-invest" style={{ width: w(invested) }} />
-        <div className="rounded-full bg-hero-gold" style={{ width: w(left) }} />
+        <div className="animate-grow-x rounded-full bg-hero-spent" style={{ width: w(spent) }} />
+        <div className="animate-grow-x rounded-full bg-hero-invest" style={{ width: w(invested), animationDelay: "120ms" }} />
+        <div className="animate-grow-x rounded-full bg-hero-gold" style={{ width: w(left), animationDelay: "240ms" }} />
       </div>
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
         <Stat label="Income" value={income} dot="bg-on-hero" />
@@ -70,20 +71,24 @@ function Stat({ label, value, dot }: { label: string; value: number; dot: string
         <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
         {label}
       </p>
-      <Money value={value} tone="inherit" className="figure mt-0.5 block truncate text-[18px] text-on-hero sm:text-[22px]" />
+      <Money value={value} animate tone="inherit" className="figure mt-0.5 block truncate text-[18px] text-on-hero sm:text-[22px]" />
     </div>
   );
 }
 
 /** Where the money came from and what it was invested in. */
-export function MoneyIn({ summary }: { summary: MonthSummary }) {
+export function MoneyIn({ summary, loading }: { summary: MonthSummary; loading?: boolean }) {
   return (
     <Card>
       <CardHeader title="Money in and invested" />
+      {loading ? (
+        <SkeletonBars count={2} />
+      ) : (
       <div className="grid gap-4 sm:grid-cols-2">
         <BreakdownList title="Came from" rows={summary.incomeBy} kind="income" tone="income" />
         <BreakdownList title="Invested in" rows={summary.investedBy} kind="invest" tone="invest" />
       </div>
+      )}
     </Card>
   );
 }

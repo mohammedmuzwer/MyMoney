@@ -6,7 +6,8 @@ import { isIncome, isInvestment, isSpending, isWithdrawal } from "../lib/entries
 import { monthLabel } from "../lib/format";
 import type { Transaction } from "../lib/types";
 import { MonthSwitcher, EntryList } from "../components/entries";
-import { Button, Card, Chip, EmptyState, Money, PageHeader, Select, Spinner } from "../components/ui";
+import { MonthSlide } from "../components/MonthSlide";
+import { Button, Card, Chip, EmptyState, Money, PageHeader, Select, SkeletonRows } from "../components/ui";
 import { inputClass, cx } from "../components/styles";
 
 type Kind = "all" | "income" | "spent" | "invested" | "transfer";
@@ -108,9 +109,10 @@ export default function EntriesScreen() {
         ))}
       </div>
 
+      <MonthSlide>
       <Card>
         {entries === null ? (
-          <Spinner />
+          <SkeletonRows count={6} />
         ) : shown.length === 0 ? (
           <EmptyState
             icon={<ListChecks className="h-5 w-5" />}
@@ -136,6 +138,7 @@ export default function EntriesScreen() {
           </>
         )}
       </Card>
+      </MonthSlide>
     </div>
   );
 }

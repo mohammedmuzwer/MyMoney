@@ -109,7 +109,7 @@ export function MonthByMonth({
                     className={cx("relative flex h-full flex-1 flex-col items-center justify-end rounded-t-lg transition-colors", on && "bg-surface-2")}
                   >
                     {/* Spent at the bottom, then invested, then what's left; the gap takes nothing from the totals. */}
-                    <span className="flex w-[22px] max-w-[60%] flex-col-reverse" style={{ gap: GAP }} aria-hidden="true">
+                    <span className="animate-grow-y flex w-[22px] max-w-[60%] flex-col-reverse" style={{ gap: GAP, animationDelay: `${i * 35}ms` }} aria-hidden="true">
                       {parts.map((p, j) => (
                         <span
                           key={p.key}

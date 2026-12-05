@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useRef, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes } from "react";
 import { X, Loader2 } from "lucide-react";
 import { exactRupees, rupees } from "../lib/format";
 import type { Account } from "../lib/types";
@@ -181,6 +181,23 @@ export function Money({
 
 // ─── Sheet (bottom panel on phones, dialog on larger screens) ─────
 
+/**
+ * Stop the page behind from scrolling while sheets are open; returns the
+ * unlock. Counted, so with one sheet over another (an account, then its edit
+ * form) the page unlocks only when the last one closes. (Each sheet putting
+ * back what it found could leave the page locked with nothing open.)
+ */
+let openSheets = 0;
+function lockPageScroll() {
+  if (openSheets++ === 0) document.body.style.overflow = "hidden";
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    if (--openSheets === 0) document.body.style.overflow = "";
+  };
+}
+
 export function Sheet({
   open,
   onClose,
@@ -196,17 +213,19 @@ export function Sheet({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  // The page behind stays still while any sheet is open (see lockPageScroll).
+  useEffect(() => (open ? lockPageScroll() : undefined), [open]);
+  // Escape closes it. Kept apart from the lock, so a new onClose each render doesn't touch it.
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
     document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open, onClose]);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
 
   if (!open) return null;
   return (

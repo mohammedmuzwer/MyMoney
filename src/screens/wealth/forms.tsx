@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Search, X } from "lucide-react";
+import { ArrowDownToLine, ChevronRight, Search, X } from "lucide-react";
 import {
   INVESTMENT_TYPES,
   deleteGoal,
@@ -73,6 +73,8 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
   const [payYears, setPayYears] = useState(str(item?.payYears));
   const [grams, setGrams] = useState(str(item?.grams));
   const { saving, error, setError, run } = useSubmit(onDone);
+  const openWithdraw = useAppStore((s) => s.openWithdraw);
+  const mainAccount = defaultAccount(useAppStore((s) => s.accounts));
   const isMF = type === "mutual_fund";
   const metal: Metal | null = type === "gold" || type === "silver" ? type : null;
   // Today's world price for gold or silver, to check the grams against.
@@ -121,6 +123,7 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
         sipFrequency: daily ? "daily" : "monthly",
         startDate,
         payYears: lastPayment ? years : undefined,
+        takenOut: item?.takenOut,
       } as Investment);
       const keepPutIn = same && (item.investedAmount ?? 0) === values.invested && item.gramsPutIn !== undefined;
       metalFields = { grams: values.grams, gramsPutIn: keepPutIn ? item.gramsPutIn : Math.round(putIn * 100) / 100, priceRatio };
@@ -158,6 +161,27 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
 
   return (
     <div>
+      {item && (item.currentValue ?? 0) > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            onDone();
+            openWithdraw(item.id);
+          }}
+          className="mb-5 flex w-full items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-line-strong"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-invest-bg text-invest" aria-hidden="true">
+            <ArrowDownToLine className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-ink">Take money out</span>
+            <span className="block text-[13px] text-ink-3">
+              Sold or redeemed some? Move it to {mainAccount ? mainAccount.name : "an account"} or another account.
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" />
+        </button>
+      )}
       <Field label="Type">
         <Segmented options={INVESTMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))} value={type} onChange={setType} size="sm" />
       </Field>
@@ -220,7 +244,14 @@ function InvestmentBody({ item, onDone }: { item: Investment | null; onDone: () 
         <Field
           label={isSip ? "Total put in so far" : "Amount put in"}
           htmlFor="inv-invested"
-          hint={estimate ? `Leave blank to estimate (${rupees(estimate)}).` : undefined}
+          hint={
+            [
+              estimate ? `Leave blank to estimate (${rupees(estimate)}).` : null,
+              item?.takenOut && item.takenOut >= 0.01 ? `${rupees(item.takenOut)} of it has been taken out since.` : null,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
         >
           <MoneyInput id="inv-invested" value={invested} onChange={setInvested} placeholder="0" />
         </Field>

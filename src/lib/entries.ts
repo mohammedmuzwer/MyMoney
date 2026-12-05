@@ -37,13 +37,20 @@ export const isSpending = (t: KindTxn) =>
 
 export const isIncome = (t: KindTxn) => t.type === "income";
 
-/** Entry types the entry form can open and edit. */
+/**
+ * Money taken out of an investment into an account. Not income: it's your own
+ * money moving, like a transfer (This month notes it beside the totals).
+ */
+export const isWithdrawal = (t: Pick<Transaction, "type">) => t.type === "withdraw";
+
+/** Entry types that open to edit (a withdrawal opens its own sheet). */
 export const isEditable = (t: Pick<Transaction, "type">) =>
   t.type === "expense" ||
   t.type === "income" ||
   t.type === "emi" ||
   t.type === "invest" ||
-  t.type === "transfer";
+  t.type === "transfer" ||
+  t.type === "withdraw";
 
 // ─── Dates ────────────────────────────────────────
 
@@ -131,6 +138,7 @@ export const balanceEffect = (
   const effect: BalanceEffect = { wallet: 0, accounts: {} };
   switch (t.type) {
     case "income":
+    case "withdraw":
       add(effect, t.accountId, t.amount);
       return effect;
     case "expense":
@@ -193,6 +201,8 @@ export type MonthSummary = {
   incomeBy: Breakdown[];
   spentBy: Breakdown[];
   investedBy: Breakdown[];
+  /** Taken out of investments into accounts (not counted in income or left). */
+  withdrawn: number;
 };
 
 const byCategory = (txns: Transaction[]): Breakdown[] => {
@@ -224,5 +234,6 @@ export const summarize = (txns: Transaction[]): MonthSummary => {
     incomeBy: byCategory(income),
     spentBy: byCategory(spent),
     investedBy: byCategory(invested),
+    withdrawn: sum(txns.filter(isWithdrawal)),
   };
 };

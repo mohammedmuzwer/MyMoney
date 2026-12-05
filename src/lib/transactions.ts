@@ -21,7 +21,9 @@ import {
   type DocumentReference,
   type WriteBatch,
 } from "firebase/firestore";
-import type { Account, IncomeSource, Transaction, UpcomingBill } from "./types";
+import type { Account, HoldingCut, IncomeSource, Investment, Transaction, UpcomingBill } from "./types";
+import { INVESTMENT_CATEGORY, takeOutOf, withCutUndone } from "./wealthMath";
+import { lookupCategory } from "./categories";
 import { autoPayDates, autoPayEntryId, billPaymentEntry, dailyCatchUp, entryTypeForBill } from "./bills";
 import { activeTopUp, topUpEntry, topUpsNeeded } from "./topUp";
 import {
@@ -203,8 +205,108 @@ export const deleteEntry = async (txn: Transaction) => {
       batch.update(billRef, { lastPaidDate: deleteField() });
     }
   }
+  // Deleting a withdrawal puts what it took back into the holding.
+  if (txn.type === "withdraw") {
+    const back: CutChanges = {};
+    addCut(back, txn.investmentId, txn.taken, 1);
+    await queueCuts(batch, userId, back);
+  }
   batch.delete(doc(db, "users", userId, "transactions", txn.id));
   inBackground(batch.commit(), "Deleting the entry");
+};
+
+// ─── Taking money out of an investment ────────────
+
+/** Holding id → field → change, from withdrawals taken (−1) or put back (+1). */
+type CutChanges = Record<string, Record<string, number>>;
+
+function addCut(changes: CutChanges, investmentId: string | undefined, cut: HoldingCut | undefined, sign: 1 | -1) {
+  if (!investmentId || !cut) return;
+  const c = (changes[investmentId] ??= {});
+  const bump = (field: string, by: number | undefined) => {
+    if (by) c[field] = (c[field] ?? 0) + by;
+  };
+  bump("currentValue", sign * cut.value);
+  bump("takenOut", -sign * cut.putIn); // more taken out when taking
+  bump("units", sign * (cut.units ?? 0));
+  bump("grams", sign * (cut.grams ?? 0));
+  // Gold and silver count grams against money put in (see liveMetal): move both together.
+  if (cut.grams) bump("gramsPutIn", sign * cut.putIn);
+}
+
+const queueCuts = async (batch: WriteBatch, userId: string, changes: CutChanges) => {
+  for (const [investmentId, fields] of Object.entries(changes)) {
+    const ref = doc(db, "users", userId, "investments", investmentId);
+    const snap = await readNow(ref);
+    if (!snap.exists()) continue;
+    const hasGramsPutIn = typeof snap.data().gramsPutIn === "number";
+    const update: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+    for (const [field, by] of Object.entries(fields)) {
+      if (Math.abs(by) < 1e-9 || (field === "gramsPutIn" && !hasGramsPutIn)) continue;
+      update[field] = increment(Math.round(by * 1e6) / 1e6);
+    }
+    batch.update(ref, update);
+  }
+};
+
+export type WithdrawalInput = {
+  investmentId: string;
+  amount: number;
+  account: Pick<Account, "id" | "name">;
+  /** ISO date */
+  date: string;
+  note: string;
+};
+
+/**
+ * Take money out of an investment (sold, redeemed) into an account: the
+ * account goes up by what came in, and the holding loses the same share of
+ * its value, money put in and units or grams (see takeOutOf). Changing a
+ * withdrawal first puts back what it took, then takes again.
+ */
+export const saveWithdrawal = async (input: WithdrawalInput, prev?: Transaction) => {
+  const userId = uid();
+  const snap = await readNow(doc(db, "users", userId, "investments", input.investmentId));
+  if (!snap.exists()) throw new Error("That investment no longer exists.");
+  let holding = { ...(snap.data() as Investment), id: snap.id };
+  if (prev?.taken && prev.investmentId === holding.id) holding = withCutUndone(holding, prev.taken);
+  const cut = takeOutOf(holding, input.amount);
+  const look = lookupCategory("invest", INVESTMENT_CATEGORY[holding.type] ?? "Other");
+
+  const entry: EntryInput = {
+    type: "withdraw",
+    amount: input.amount,
+    category: look.name,
+    categoryEmoji: look.emoji,
+    categoryColor: look.color,
+    source: "account",
+    accountId: input.account.id,
+    accountName: input.account.name,
+    note: input.note,
+    date: input.date,
+    expenseType: "fixed",
+    isRecurring: false,
+    labels: prev?.labels ?? [],
+    investmentId: holding.id,
+    taken: cut,
+  };
+
+  const batch = writeBatch(db);
+  const after = balanceEffect(entry)!;
+  const before = prev ? balanceEffect(prev) : null;
+  await queueBalanceEffect(batch, userId, before ? diffEffects(after, before) : after);
+  const cuts: CutChanges = {};
+  if (prev) addCut(cuts, prev.investmentId, prev.taken, 1);
+  addCut(cuts, holding.id, cut, -1);
+  await queueCuts(batch, userId, cuts);
+  const ref = prev ? doc(db, "users", userId, "transactions", prev.id) : doc(collection(db, "users", userId, "transactions"));
+  batch.set(ref, {
+    ...withoutUndefined(entry),
+    taken: withoutUndefined(cut),
+    createdAt: prev?.createdAt ?? Timestamp.now(),
+    ...(prev ? { updatedAt: new Date().toISOString() } : {}),
+  });
+  inBackground(batch.commit(), prev ? "The change to the withdrawal" : "Taking the money out");
 };
 
 /**

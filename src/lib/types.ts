@@ -82,6 +82,8 @@ export type TransactionType =
   | "sip"
   /** Money put into an investment (SIP, stocks, gold, FD…) from an account. */
   | "invest"
+  /** Money taken out of an investment (sold, redeemed) into an account. */
+  | "withdraw"
   | "recharge";
 
 export interface Transaction {
@@ -107,10 +109,21 @@ export interface Transaction {
    * money put in) moves with the entry when it's added, edited or deleted.
    */
   investmentId?: string;
+  /**
+   * For "withdraw" entries: what came off the holding (`investmentId`), so
+   * deleting or changing the entry puts exactly that back.
+   */
+  taken?: HoldingCut;
   /** Set when the entry was made by marking a recurring payment paid. */
   billId?: string;
   createdAt: Timestamp;
 }
+
+/**
+ * The part of a holding taken out by a withdrawal: its value, the money put in
+ * that part (its share of all put in), and its share of the units or grams.
+ */
+export type HoldingCut = { value: number; putIn: number; units?: number; grams?: number };
 
 export type UpcomingBillType =
   | "bill"
@@ -194,6 +207,11 @@ export interface Investment {
   currentValue: number;
   /** Total amount the user has put in — used for gain/loss calc. */
   investedAmount?: number;
+  /**
+   * Of the money put in, how much has been taken out since (each withdrawal's
+   * share of it). Put in counts only what's still in: see investedIn.
+   */
+  takenOut?: number;
   /** Monthly SIP contribution (preferred). */
   sipAmount?: number;
   /** Legacy alias for sipAmount — kept for backwards compatibility. */

@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, ArrowLeftRight } from "lucide-react";
 import { useAppStore, isCurrentMonth } from "../lib/store";
 import { monthLabel } from "../lib/format";
-import { dayLabel, isEditable, isIncome, isInvestment, isSpending, toDateInput, txnDate } from "../lib/entries";
+import { dayLabel, isEditable, isIncome, isInvestment, isSpending, isWithdrawal, toDateInput, txnDate } from "../lib/entries";
 import { lookupCategory } from "../lib/categories";
 import type { Transaction } from "../lib/types";
 import { IconButton, Money } from "./ui";
@@ -37,26 +37,34 @@ export function MonthSwitcher() {
 /** How an entry reads in a list: colour, sign and label. */
 function entryLook(t: Transaction): { tone: Tone; sign: "+" | "−" | undefined; kind: string } {
   if (isIncome(t)) return { tone: "income", sign: "+", kind: "Income" };
+  if (isWithdrawal(t)) return { tone: "invest", sign: "+", kind: "Taken out" };
   if (isInvestment(t)) return { tone: "invest", sign: "−", kind: "Invested" };
   if (isSpending(t)) return { tone: "expense", sign: "−", kind: t.type === "emi" ? "EMI / bill" : "Spent" };
   return { tone: "neutral", sign: undefined, kind: "Transfer" };
 }
 
 const kindOf = (t: Transaction) =>
-  t.type === "income" ? "income" : isInvestment(t) ? "invest" : t.type === "emi" ? "bill" : "expense";
+  t.type === "income" ? "income" : isInvestment(t) || isWithdrawal(t) ? "invest" : t.type === "emi" ? "bill" : "expense";
 
 export function EntryRow({ t, onOpen }: { t: Transaction; onOpen?: (t: Transaction) => void }) {
   const look = entryLook(t);
   const custom = useAppStore((s) => s.categories);
+  const investments = useAppStore((s) => s.investments);
   const cat = lookupCategory(kindOf(t), t.category, custom);
   const isTransfer = t.type === "transfer";
   const where = isTransfer
     ? `${t.accountName ?? "?"} → ${t.toAccountName ?? "?"}`
     : t.accountName ?? (t.source === "wallet" ? "Wallet" : "");
   const note = t.note?.trim();
+  // Money taken out of an investment reads "DSP Small Cap Fund", "Taken out → SBI".
+  const holding = isWithdrawal(t) ? investments.find((i) => i.id === t.investmentId)?.name ?? t.category : null;
   // A transfer's note often just repeats its route; don't show it twice.
-  const title = note && note !== where ? note : isTransfer ? "Transfer" : t.category;
-  const sub = isTransfer ? where : [title !== t.category ? t.category : null, where].filter(Boolean).join(" · ");
+  const title = note && note !== where ? note : isTransfer ? "Transfer" : holding ?? t.category;
+  const sub = isTransfer
+    ? where
+    : holding
+      ? [title !== holding ? holding : null, `Taken out → ${t.accountName ?? "?"}`].filter(Boolean).join(" · ")
+      : [title !== t.category ? t.category : null, where].filter(Boolean).join(" · ");
   const editable = isEditable(t) && !!onOpen;
 
   return (

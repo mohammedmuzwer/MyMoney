@@ -59,6 +59,8 @@ interface AppState extends Collections {
   /** The month shown on This month and Entries. */
   month: { year: number; month: number };
   entryForm: { open: boolean; edit: Transaction | null; preset: EntryPreset | null };
+  /** Taking money out of an investment: a new one (from a holding) or one to change. */
+  withdrawForm: { open: boolean; edit: Transaction | null; investmentId: string | null };
 
   setUser: (u: SessionUser | null) => void;
   setCollection: <K extends keyof Collections>(key: K, value: Collections[K]) => void;
@@ -68,6 +70,8 @@ interface AppState extends Collections {
   openEntry: (preset?: EntryPreset) => void;
   editEntry: (t: Transaction) => void;
   closeEntry: () => void;
+  openWithdraw: (investmentId?: string) => void;
+  closeWithdraw: () => void;
   reset: () => void;
 }
 
@@ -95,6 +99,7 @@ export const useAppStore = create<AppState>((set) => ({
   loaded: false,
   month: thisMonth(),
   entryForm: { open: false, edit: null, preset: null },
+  withdrawForm: { open: false, edit: null, investmentId: null },
 
   setUser: (user) => set({ user }),
   setCollection: (key, value) => set({ [key]: value } as Partial<AppState>),
@@ -109,14 +114,20 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   goToCurrentMonth: () => set({ month: thisMonth() }),
   openEntry: (preset) => set({ entryForm: { open: true, edit: null, preset: preset ?? null } }),
-  editEntry: (t) => set({ entryForm: { open: true, edit: t, preset: null } }),
+  editEntry: (t) =>
+    t.type === "withdraw"
+      ? set({ withdrawForm: { open: true, edit: t, investmentId: t.investmentId ?? null } })
+      : set({ entryForm: { open: true, edit: t, preset: null } }),
   closeEntry: () => set({ entryForm: { open: false, edit: null, preset: null } }),
+  openWithdraw: (investmentId) => set({ withdrawForm: { open: true, edit: null, investmentId: investmentId ?? null } }),
+  closeWithdraw: () => set({ withdrawForm: { open: false, edit: null, investmentId: null } }),
   reset: () =>
     set({
       ...emptyCollections,
       loaded: false,
       month: thisMonth(),
       entryForm: { open: false, edit: null, preset: null },
+      withdrawForm: { open: false, edit: null, investmentId: null },
     }),
 }));
 

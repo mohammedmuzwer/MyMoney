@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Search, ListChecks } from "lucide-react";
 import { useAppStore } from "../lib/store";
 import { useMonthEntries } from "../lib/hooks";
-import { isIncome, isInvestment, isSpending } from "../lib/entries";
+import { isIncome, isInvestment, isSpending, isWithdrawal } from "../lib/entries";
 import { monthLabel } from "../lib/format";
 import type { Transaction } from "../lib/types";
 import { MonthSwitcher, EntryList } from "../components/entries";
@@ -23,7 +23,7 @@ const matchesKind = (t: Transaction, k: Kind) =>
   k === "all" ||
   (k === "income" && isIncome(t)) ||
   (k === "spent" && isSpending(t)) ||
-  (k === "invested" && isInvestment(t)) ||
+  (k === "invested" && (isInvestment(t) || isWithdrawal(t))) ||
   (k === "transfer" && t.type === "transfer");
 
 export default function EntriesScreen() {

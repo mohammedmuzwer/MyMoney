@@ -1,4 +1,4 @@
-import type { Account, Investment, Loan } from "./types";
+import type { Account, HoldingCut, Investment, Loan } from "./types";
 import { exactRupees, monthLabel, rupees } from "./format";
 
 /** Pure money maths for the Wealth screen (no Firebase), so it can be tested. */
@@ -114,7 +114,12 @@ export const daysSince = (startDate: string, now = new Date()) => {
  * Money put in. For a SIP without a recorded total this is estimated as the
  * SIP amount × months (or days, for a daily SIP) running.
  */
-export const investedIn = (inv: Investment, now = new Date()) => {
+export const investedIn = (inv: Investment, now = new Date()) =>
+  // Less what's been taken out since (see takeOutOf).
+  Math.max(0, putInAll(inv, now) - (inv.takenOut ?? 0));
+
+/** All the money ever put in: the recorded total, or estimated from the SIP. */
+const putInAll = (inv: Investment, now: Date) => {
   if (inv.investedAmount && inv.investedAmount > 0) return inv.investedAmount;
   const sip = sipAmountOf(inv);
   if (sip <= 0) return 0;
@@ -123,6 +128,33 @@ export const investedIn = (inv: Investment, now = new Date()) => {
   const months = monthsSince(inv.startDate, now);
   return sip * (inv.payYears && inv.payYears > 0 ? Math.min(months, Math.round(inv.payYears * 12)) : months);
 };
+
+const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+
+/**
+ * What taking `amount` out of a holding removes from it: the same share of
+ * its value, of the money put in, and of its units or grams, so what's left
+ * keeps the same gain %. Taking out its whole value (or more, when the price
+ * moved since it was last updated) empties it.
+ */
+export function takeOutOf(inv: Investment, amount: number, now = new Date()): HoldingCut {
+  const value = Math.max(0, inv.currentValue ?? 0);
+  const share = value > 0 ? Math.min(1, amount / value) : 1;
+  const cut: HoldingCut = { value: round(share >= 1 ? value : amount, 2), putIn: round(investedIn(inv, now) * share, 2) };
+  if (inv.units) cut.units = share >= 1 ? inv.units : round(inv.units * share, 6);
+  if (inv.grams) cut.grams = share >= 1 ? inv.grams : round(inv.grams * share, 6);
+  return cut;
+}
+
+/** The holding as it was before a withdrawal took `cut` out of it. */
+export const withCutUndone = (inv: Investment, cut: HoldingCut): Investment => ({
+  ...inv,
+  currentValue: round((inv.currentValue ?? 0) + cut.value, 2),
+  takenOut: round((inv.takenOut ?? 0) - cut.putIn, 2),
+  ...(cut.units ? { units: round((inv.units ?? 0) + cut.units, 6) } : {}),
+  ...(cut.grams ? { grams: round((inv.grams ?? 0) + cut.grams, 6) } : {}),
+  ...(cut.grams && inv.gramsPutIn !== undefined ? { gramsPutIn: round(inv.gramsPutIn + cut.putIn, 2) } : {}),
+});
 
 export const gainOf = (inv: Investment) => {
   const put = investedIn(inv);

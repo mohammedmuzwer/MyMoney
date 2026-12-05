@@ -201,6 +201,11 @@ function SummaryCard({
         <Stat label="Spent" value={spent} dot="bg-hero-spent" />
         <Stat label="Invested" value={invested} dot="bg-hero-invest" />
       </div>
+      {summary.withdrawn > 0 && (
+        <p className="mt-3 text-[13px] text-on-hero-2">
+          Also {rupees(summary.withdrawn)} taken out of investments: your own money moving, so it isn't counted as income.
+        </p>
+      )}
     </section>
   );
 }

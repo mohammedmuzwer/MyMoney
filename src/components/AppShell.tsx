@@ -6,6 +6,7 @@ import { Button, IconButton } from "./ui";
 import { useTheme } from "../lib/theme";
 import { cx } from "./styles";
 import EntryForm from "./EntryForm";
+import WithdrawSheet from "./WithdrawSheet";
 import { BrandMark } from "./BrandMark";
 import { PullToRefresh } from "./PullToRefresh";
 
@@ -132,6 +133,7 @@ export default function AppShell() {
       </nav>
 
       <EntryForm />
+      <WithdrawSheet />
     </div>
   );
 }

@@ -116,9 +116,8 @@ export default function AppShell() {
   const { pathname } = useLocation();
   const onYear = pathname.startsWith("/year");
   const lit = (to: string, isActive: boolean) => isActive || (to === "/" && onYear);
-  // The tab bar's column that's lit (Add sits in the middle), for the pill that slides between them.
+  // The lit tab, for the glass lozenge that slides between them.
   const litTab = NAV.findIndex(({ to }) => (to === "/" ? pathname === "/" || onYear : pathname.startsWith(to)));
-  const litColumn = litTab < 0 ? null : litTab < 2 ? litTab : litTab + 1;
   useDailyPayments();
   useAutoPayments();
   useAutoTopUps();
@@ -168,54 +167,62 @@ export default function AppShell() {
 
       <TopBar pathname={pathname} />
 
-      {/* Phone: a floating frosted tab bar, with Add in the middle so it never covers the page */}
+      {/* The page fades out under the bar, so text doesn't run into it. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(96px+env(safe-area-inset-bottom))] lg:hidden"
+        style={{ background: "linear-gradient(to top, color-mix(in srgb, var(--bg) 90%, transparent) 35%, transparent)" }}
+      />
+
+      {/* Phone: the four tabs in a floating glass bar, and Add on its own beside it, under the thumb */}
       <nav
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(10px,calc(env(safe-area-inset-bottom)-8px))] lg:hidden"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-[max(12px,calc(env(safe-area-inset-bottom)-8px))] lg:hidden"
         aria-label="Main"
       >
-        <div className="pointer-events-auto relative mx-auto grid max-w-md grid-cols-5 rounded-[28px] border border-line bg-[var(--nav-bg)] px-1 shadow-[0_10px_30px_-8px_rgba(0,0,0,0.28)] backdrop-blur-xl backdrop-saturate-150">
-          {litColumn !== null && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-1 flex w-[calc((100%-0.5rem)/5)] justify-center pt-2.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              style={{ transform: `translateX(${litColumn * 100}%)` }}
-            >
-              <span className="h-8 w-14 rounded-full bg-accent-bg" />
-            </span>
-          )}
-          {[...NAV.slice(0, 2), null, ...NAV.slice(2)].map((item) =>
-            item === null ? (
-              <button
-                key="add"
-                type="button"
-                aria-label="Add entry"
-                onClick={() => openEntry()}
-                className="flex flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-semibold text-ink-2 transition-transform active:scale-95"
+        <div className="mx-auto flex max-w-md items-center gap-2.5">
+          <div className="dock pointer-events-auto relative grid h-[62px] flex-1 grid-cols-4 rounded-full p-1">
+            {litTab >= 0 && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/4)] transition-transform duration-500 ease-[cubic-bezier(0.34,1.36,0.64,1)] motion-reduce:transition-none"
+                style={{ transform: `translateX(${litTab * 100}%)` }}
               >
-                <span className="flex h-8 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-card">
-                  <Plus className="h-5 w-5" strokeWidth={2.5} />
-                </span>
-                Add
-              </button>
-            ) : (
+                <span className="block h-full w-full rounded-full bg-accent-bg" />
+              </span>
+            )}
+            {NAV.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.to === "/"}
                 className={({ isActive }) =>
                   cx(
-                    "relative flex flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-semibold transition-[color,transform] duration-150 active:scale-95",
+                    "relative flex flex-col items-center justify-center gap-[3px] rounded-full text-[10.5px] font-semibold tracking-[0.01em] transition-[color,transform] duration-200 active:scale-90",
                     lit(item.to, isActive) ? "text-accent" : "text-ink-3",
                   )
                 }
               >
-                <span className="flex h-8 w-14 items-center justify-center rounded-full">
-                  <item.icon className="h-5 w-5" />
-                </span>
-                {item.short}
+                {({ isActive }) => {
+                  const on = lit(item.to, isActive);
+                  return (
+                    <>
+                      {/* A new icon when it lights, so its little bounce plays. */}
+                      <item.icon key={on ? "on" : "off"} className={cx("h-[22px] w-[22px]", on && "animate-tab-pop")} strokeWidth={on ? 2.3 : 1.85} />
+                      {item.short}
+                    </>
+                  );
+                }}
               </NavLink>
-            ),
-          )}
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-label="Add entry"
+            onClick={() => openEntry()}
+            className="pointer-events-auto flex h-[62px] w-[62px] shrink-0 items-center justify-center rounded-full bg-primary text-on-primary shadow-[var(--add-shadow)] transition-transform duration-150 active:scale-90"
+          >
+            <Plus className="h-7 w-7" strokeWidth={2.4} />
+          </button>
         </div>
       </nav>
 

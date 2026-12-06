@@ -307,6 +307,19 @@ const SHEET_OUT_MS = 260;
 /** Dragged down this far, or flicked down, a panel closes. */
 const DRAG_CLOSE_PX = 110;
 
+/** Before a pull down counts as one: past this, it's a pull, not a tap. */
+const PULL_START_PX = 4;
+
+/** Inside something between `el` and `stop` that scrolls sideways (a row of accounts): its swipes are its own. */
+const inSideScroller = (el: Element | null, stop: Element) => {
+  for (let n = el; n && n !== stop; n = n.parentElement) {
+    if (n.scrollWidth <= n.clientWidth + 1) continue;
+    const x = getComputedStyle(n).overflowX;
+    if (x === "auto" || x === "scroll") return true;
+  }
+  return false;
+};
+
 type SheetContent = { title: ReactNode; children: ReactNode; footer?: ReactNode };
 
 export function Sheet({
@@ -362,7 +375,7 @@ export function Sheet({
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // Drag down by the top bar to close, on phones.
+  // Drag down by the top bar to close, on phones (and see the pull on the body below).
   const drag = useRef<{ id: number; y0: number; y: number; t: number; v: number } | null>(null);
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!open || e.button !== 0 || !window.matchMedia("(max-width: 639.98px)").matches) return;
@@ -390,6 +403,66 @@ export function Sheet({
       close.current();
     }
   };
+
+  // On phones, pulling down anywhere on it, once it's scrolled to the top,
+  // drags it down too (and far or fast enough, closes it), like iPhone sheets.
+  // Touch events, not pointer ones: the pull has to be able to stop the scroll.
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = body.current;
+    if (!open || !el || !window.matchMedia("(max-width: 639.98px)").matches) return;
+    let pull: { x0: number; y0: number; y: number; t: number; v: number; on: boolean } | null = null;
+    const start = (e: TouchEvent) => {
+      const target = e.target as Element;
+      const t = e.touches[0];
+      pull =
+        e.touches.length === 1 && el.scrollTop <= 0 && !target.closest?.('[role="slider"], [data-no-swipe]') && !inSideScroller(target, el)
+          ? { x0: t.clientX, y0: t.clientY, y: t.clientY, t: e.timeStamp, v: 0, on: false }
+          : null;
+    };
+    const move = (e: TouchEvent) => {
+      if (!pull) return;
+      const t = e.touches[0];
+      const dx = t.clientX - pull.x0;
+      const dy = t.clientY - pull.y0;
+      if (!pull.on) {
+        if (Math.abs(dx) < PULL_START_PX && Math.abs(dy) < PULL_START_PX) return;
+        // Up or sideways, or it has scrolled since: an ordinary scroll.
+        if (dy <= 0 || Math.abs(dx) > dy || el.scrollTop > 0) {
+          pull = null;
+          return;
+        }
+        pull.on = true;
+      }
+      if (e.cancelable) e.preventDefault();
+      const dt = Math.max(1, e.timeStamp - pull.t);
+      pull.v = 0.6 * ((t.clientY - pull.y) / dt) + 0.4 * pull.v;
+      pull.y = t.clientY;
+      pull.t = e.timeStamp;
+      setDragY(Math.max(0, dy - PULL_START_PX));
+    };
+    const end = (e: TouchEvent) => {
+      const p = pull;
+      pull = null;
+      if (!p?.on) return;
+      const dy = Math.max(0, p.y - p.y0 - PULL_START_PX);
+      setDragY(null);
+      if (e.type === "touchend" && (dy > DRAG_CLOSE_PX || (dy > 40 && p.v > 0.5))) {
+        setFlung(true);
+        close.current();
+      }
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+    };
+  }, [open]);
 
   if (!shown) return null;
   const dragging = dragY !== null;
@@ -435,7 +508,9 @@ export function Sheet({
             </div>
           </div>
           {/* Scrolls up and down only, and never drags the page behind with it. */}
-          <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 pb-5 sm:px-6 sm:pb-6">{shown.children}</div>
+          <div ref={body} className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 pb-5 sm:px-6 sm:pb-6">
+            {shown.children}
+          </div>
           {shown.footer && <div className="pb-safe border-t border-line px-5 py-3 sm:px-6">{shown.footer}</div>}
         </div>
       </div>

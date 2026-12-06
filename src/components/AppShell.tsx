@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, PieChart, Settings, Plus, Sun, Moon } from "lucide-react";
 import { isCurrentMonth, useAppStore } from "../lib/store";
@@ -39,6 +39,10 @@ function ThemeSwitch() {
   );
 }
 
+/** Back to the top of the page: a quick glide, or a jump with reduced motion. */
+const scrollToTop = () =>
+  window.scrollTo({ top: 0, behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+
 /** How far down the page the slim bar at the top comes in: about when the page's own title has gone. */
 const TOP_BAR_AFTER_PX = 56;
 
@@ -70,7 +74,6 @@ function TopBar({ pathname }: { pathname: string }) {
   const bar = topBarFor(pathname);
   if (!bar) return null;
   const title = bar.months ? monthLabel(month.year, month.month) : bar.title;
-  const toTop = () => window.scrollTo({ top: 0, behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   const arrow = "flex h-10 w-10 items-center justify-center rounded-full text-ink-2 transition-colors active:bg-surface-2 disabled:opacity-30";
 
   return (
@@ -90,7 +93,7 @@ function TopBar({ pathname }: { pathname: string }) {
         ) : (
           <span className="w-10" />
         )}
-        <button type="button" onClick={toTop} className="flex min-w-0 flex-1 flex-col items-center justify-center leading-tight" aria-label={`${bar.overline ? `${bar.overline}, ` : ""}${title}. Back to the top`}>
+        <button type="button" onClick={scrollToTop} className="flex min-w-0 flex-1 flex-col items-center justify-center leading-tight" aria-label={`${bar.overline ? `${bar.overline}, ` : ""}${title}. Back to the top`}>
           {bar.overline && <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-3">{bar.overline}</span>}
           <span className="truncate text-[15px] font-semibold text-ink">{title}</span>
         </button>
@@ -116,6 +119,12 @@ export default function AppShell() {
   const { pathname } = useLocation();
   const onYear = pathname.startsWith("/year");
   const lit = (to: string, isActive: boolean) => isActive || (to === "/" && onYear);
+  /** Tapping the tab you're already on takes you back to its top, as in iPhone apps. */
+  const tapTab = (to: string) => (e: MouseEvent) => {
+    if (pathname !== to) return;
+    e.preventDefault();
+    scrollToTop();
+  };
   useDailyPayments();
   useAutoPayments();
   useAutoTopUps();
@@ -135,6 +144,7 @@ export default function AppShell() {
               key={to}
               to={to}
               end={to === "/"}
+              onClick={tapTab(to)}
               className={({ isActive }) =>
                 cx(
                   "flex items-center gap-3 rounded-full px-4 py-2.5 text-sm font-semibold transition-colors",
@@ -188,6 +198,7 @@ export default function AppShell() {
                 key={item.to}
                 to={item.to}
                 end={item.to === "/"}
+                onClick={tapTab(item.to)}
                 aria-label={item.label}
                 className={({ isActive }) =>
                   cx(

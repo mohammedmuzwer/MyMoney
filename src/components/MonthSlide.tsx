@@ -7,6 +7,16 @@ const SWIPE_MS = 700;
 /** Swipes starting this close to a side are left to the phone (Safari's back gesture). */
 const EDGE_PX = 24;
 
+/** Inside something that scrolls sideways (a row of accounts or tabs): the swipe scrolls that instead. */
+const inSideScroller = (el: Element | null) => {
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    if (n.scrollWidth <= n.clientWidth + 1) continue;
+    const x = getComputedStyle(n).overflowX;
+    if (x === "auto" || x === "scroll") return true;
+  }
+  return false;
+};
+
 /**
  * The month's page on This month and Entries: swipe left for the next month,
  * right for the one before, and the new month slides in from that side
@@ -29,7 +39,9 @@ export function MonthSlide({ children }: { children: ReactNode }) {
       t.clientX < EDGE_PX ||
       t.clientX > window.innerWidth - EDGE_PX ||
       document.body.style.overflow === "hidden" ||
-      !!el.closest?.('input, textarea, select, [role="dialog"], [data-no-swipe]');
+      // Charts you drag along (the forecast) and anything marked to keep its swipes.
+      !!el.closest?.('input, textarea, select, [role="dialog"], [role="slider"], [data-no-swipe]') ||
+      inSideScroller(el);
     swipe.current = skip ? null : { x: t.clientX, y: t.clientY, t: e.timeStamp };
   };
   const end = (e: TouchEvent) => {

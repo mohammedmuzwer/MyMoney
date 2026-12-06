@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Sparkles } from "lucide-react";
+import { Wallet, Briefcase, CalendarClock, Check, ArrowRight, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Sparkles, Landmark, Smartphone, Banknote, CreditCard, type LucideIcon } from "lucide-react";
 import { useAppStore, isCurrentMonth } from "../lib/store";
 import { useMonthEntries, usePastMonthsEntries, useTopUpOutlooks } from "../lib/hooks";
 import { TopUpChanceLine } from "../components/TopUpChance";
 import { monthBounds, summarize, txnDate } from "../lib/entries";
 import { billsForMonth, cycleDays, entryTypeForBill, isAutoDaily, isAutoPay, type BillInMonth } from "../lib/bills";
-import type { Account, Transaction } from "../lib/types";
+import type { Account, AccountType, Transaction } from "../lib/types";
 import { AccountSheet } from "../components/AccountSheet";
 import { NextMonths } from "../components/NextMonths";
 import { markBillPaid } from "../lib/transactions";
@@ -105,7 +105,7 @@ export default function MonthScreen() {
         <SummaryCard summary={summary} loading={entries === null} name={monthName} />
       )}
 
-      <AccountStrip accounts={accounts} worth={worth.total} onOpen={setChecking} />
+      <AccountGrid accounts={accounts} worth={worth.total} onOpen={setChecking} />
 
       <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <DueThisMonth entries={entries} />
@@ -147,14 +147,27 @@ export default function MonthScreen() {
 /** Entries shown under Recent entries. */
 const RECENT = 4;
 
+/** Accounts that fit on a phone without scrolling: two rows of two. */
+const ACCOUNTS_FIT = 4;
+
+const ACCOUNT_ICON: Record<AccountType, LucideIcon> = {
+  bank: Landmark,
+  upi: Smartphone,
+  wallet: Wallet,
+  cash: Banknote,
+  credit: CreditCard,
+};
+
 /**
- * Each account's balance side by side, with net worth beside the heading;
- * tap one (say the PhonePe wallet) to check it. More than fit scroll sideways.
+ * Each account's balance in two rows, with net worth beside the heading; tap
+ * one (say the PhonePe wallet) to check it. Up to four sit two by two; more
+ * scroll sideways, the next one peeking in. Swipes here never change month.
  */
-function AccountStrip({ accounts, worth, onOpen }: { accounts: Account[]; worth: number; onOpen: (a: Account) => void }) {
+function AccountGrid({ accounts, worth, onOpen }: { accounts: Account[]; worth: number; onOpen: (a: Account) => void }) {
   const outlooks = useTopUpOutlooks();
+  const many = accounts.length > ACCOUNTS_FIT;
   return (
-    <section className="mt-5" aria-labelledby="accounts-title">
+    <section className="mt-5" aria-labelledby="accounts-title" data-no-swipe>
       <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
         <h2 id="accounts-title" className="text-[16px] font-semibold tracking-[-0.01em] text-ink">
           Accounts
@@ -164,27 +177,45 @@ function AccountStrip({ accounts, worth, onOpen }: { accounts: Account[]; worth:
           <ChevronRight className="h-3.5 w-3.5" />
         </Link>
       </div>
-      <div className="no-scrollbar -mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-4">
-        {accounts.map((a) => (
-          <button
-            key={a.id}
-            type="button"
-            onClick={() => onOpen(a)}
-            className="min-w-[148px] flex-1 snap-start rounded-2xl border border-line bg-surface px-3.5 py-3 text-left shadow-card transition-[border-color,transform] duration-150 hover:border-line-strong active:scale-[0.98] sm:min-w-0"
-          >
-            <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-2">
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.color || "var(--text-3)" }} />
-              <span className="truncate">{a.name}</span>
-            </span>
-            <Money value={a.balance} exact animate tone={a.balance < 0 ? "expense" : "neutral"} className="figure mt-1 block truncate text-[19px] leading-tight" />
-            {cardLimitLeft(a) !== null && (
-              <span className="mt-0.5 block truncate text-[12px] text-ink-3">
-                <Money value={cardLimitLeft(a) ?? 0} exact /> left
+      <div
+        className={cx(
+          "grid gap-2",
+          many
+            ? "no-scrollbar snap-x snap-mandatory auto-cols-[calc(50%-1.75rem)] grid-flow-col grid-rows-2 overflow-x-auto sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-3 sm:grid-rows-none sm:overflow-visible lg:grid-cols-4"
+            : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
+        )}
+      >
+        {accounts.map((a) => {
+          const Icon = ACCOUNT_ICON[a.type] ?? Wallet;
+          const color = a.color || "var(--text-3)";
+          const left = cardLimitLeft(a);
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => onOpen(a)}
+              className="min-w-0 snap-start rounded-2xl border border-line bg-surface p-3 text-left shadow-card transition-[border-color,transform] duration-150 hover:border-line-strong active:scale-[0.98]"
+            >
+              <span className="flex items-center gap-2">
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                  style={{ background: `color-mix(in srgb, ${color} 14%, transparent)`, color }}
+                  aria-hidden="true"
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span className="truncate text-[12.5px] font-medium text-ink-2">{a.name}</span>
               </span>
-            )}
-            {outlooks?.filter((o) => o.wallet.id === a.id).map((o) => <TopUpChanceLine key={o.wallet.id} o={o} />)}
-          </button>
-        ))}
+              <Money value={a.balance} exact animate tone={a.balance < 0 ? "expense" : "neutral"} className="figure mt-2 block truncate text-[18px] leading-tight" />
+              {left !== null && (
+                <span className="mt-0.5 block truncate text-[12px] text-ink-3">
+                  <Money value={left} exact /> left
+                </span>
+              )}
+              {outlooks?.filter((o) => o.wallet.id === a.id).map((o) => <TopUpChanceLine key={o.wallet.id} o={o} />)}
+            </button>
+          );
+        })}
       </div>
     </section>
   );
@@ -231,7 +262,7 @@ function Trends({
         </Link>
       </div>
       {tabs.length > 1 && (
-        <div className="mb-3">
+        <div className="mb-3" data-no-swipe>
           <Segmented size="sm" options={tabs} value={shown} onChange={setTab} />
         </div>
       )}

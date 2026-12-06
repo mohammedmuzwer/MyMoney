@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Plus, RefreshCw, TrendingUp, Landmark, ShieldCheck, Target, Wallet, ChevronRight } from "lucide-react";
 import { useAppStore } from "../lib/store";
 import {
+  INVESTMENT_CATEGORY,
   INVESTMENT_TYPES,
   cardLimitText,
   daysUntil,
@@ -24,7 +25,6 @@ import { ACCOUNT_TYPE_LABEL } from "../lib/format";
 import { GoalForm, InsuranceForm, InvestmentForm, LoanForm } from "./wealth/forms";
 import { CategoryIcon } from "../components/CategoryIcon";
 import { lookupCategory } from "../lib/categories";
-import { INVESTMENT_CATEGORY } from "../lib/categoryIcons";
 import { Button, Card, CardHeader, Chip, EmptyState, IconButton, Money, PageHeader, ProgressBar, ScreenSkeleton } from "../components/ui";
 import { cx } from "../components/styles";
 

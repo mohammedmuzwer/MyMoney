@@ -34,7 +34,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { canonicalCategory } from "./categories";
-import type { Investment } from "./types";
 
 /**
  * Icons for the built-in categories, by name. A category you made yourself
@@ -81,17 +80,6 @@ const ICONS: Record<string, LucideIcon> = {
 
 /** The icon for a built-in category (older names included); none for one you made. */
 export const categoryIcon = (name: string): LucideIcon | undefined => ICONS[canonicalCategory(name)];
-
-/** The category each kind of holding is bought under, for its icon and colour. */
-export const INVESTMENT_CATEGORY: Record<Investment["type"], string> = {
-  mutual_fund: "Mutual Fund",
-  stocks: "Share market",
-  gold: "Gold",
-  silver: "Silver",
-  insurance_plan: "Insurance plan",
-  fd: "FD / RD",
-  other: "Other",
-};
 
 /**
  * A category's colour, pulled a little toward the text colour so a small icon

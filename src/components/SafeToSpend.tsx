@@ -4,7 +4,8 @@ import { useAppStore } from "../lib/store";
 import { useSafeToSpend } from "../lib/hooks";
 import { saveKeepAside } from "../lib/plans";
 import type { SafeToSpend } from "../lib/safeToSpend";
-import { exactRupees, parseAmount, rupees, shortDate } from "../lib/format";
+import { exactRupees, parseAmount, pct, rupees, shortDate } from "../lib/format";
+import type { MonthSummary } from "../lib/entries";
 import { IncomeForm } from "../screens/settings/IncomeForm";
 import { Button, Field, Money, MoneyInput, Sheet, Skeleton } from "./ui";
 import { cx } from "./styles";
@@ -18,83 +19,105 @@ const whole = (n: number) => Math.floor(n + 1e-9);
 const untilText = (s: SafeToSpend) => (s.payday ? `until salary on ${shortDate(s.payday.date)}` : `until ${shortDate(s.until)}`);
 
 /**
- * Safe to spend today, at the top of This month: what can go on spending
- * today with everything due before salary still paid. Tap Plan to see how
- * it's worked out and change what's kept aside.
+ * The top of This month for the month you're in: Safe to spend today, big,
+ * and under it how the month is going (in, spent, invested, left), in one
+ * card. Tap Plan to see how today's amount is worked out.
  */
-export function SafeToSpendCard() {
+export function SafeToSpendHero({ summary, loading, monthName }: { summary: MonthSummary; loading: boolean; monthName: string }) {
   const s = useSafeToSpend();
   const [planOpen, setPlanOpen] = useState(false);
   const [addingIncome, setAddingIncome] = useState(false);
 
-  if (!s) return <Skeleton className="mb-4 h-[172px] rounded-card" />;
+  if (!s) return <Skeleton className="h-[318px] rounded-[26px]" />;
 
   const over = s.leftToday < 0;
   const short = s.perDay <= 0;
   const used = s.perDay > 0 ? Math.min(1, s.spentToday / s.perDay) : 1;
+  const { income, spent, invested, left } = summary;
+  const scale = Math.max(income, spent + invested, 1);
+  const w = (n: number) => `${Math.max(0, (n / scale) * 100)}%`;
 
   return (
-    <section className="mb-4 rounded-card border border-line bg-surface p-[18px] shadow-card sm:p-6" aria-labelledby="safe-title">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p id="safe-title" className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-2">
-            <ShieldCheck className="h-4 w-4 text-accent" />
+    <>
+      <section className="hero rounded-[26px] p-5 sm:p-7" aria-labelledby="safe-title">
+        <div className="flex items-start justify-between gap-3">
+          <p id="safe-title" className="flex items-center gap-1.5 text-[13px] font-semibold tracking-[0.02em] text-on-hero-2">
+            <ShieldCheck className="h-4 w-4" />
             {short ? "Nothing safe to spend" : over ? "Over today's amount by" : "Safe to spend today"}
           </p>
-          <Money
-            value={short ? 0 : over ? Math.ceil(-s.leftToday - 1e-9) : whole(s.leftToday)}
-            animate
-            tone="inherit"
-            className={cx("figure mt-1.5 block text-[40px] leading-none sm:text-[46px]", over || short ? "text-danger" : "text-ink")}
+          <button
+            type="button"
+            onClick={() => setPlanOpen(true)}
+            className="-mr-1 -mt-1 inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full bg-hero-2 pl-3 pr-2 text-[13px] font-semibold text-on-hero transition-transform duration-150 active:scale-95"
+          >
+            Plan <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+        <Money
+          value={short ? 0 : over ? Math.ceil(-s.leftToday - 1e-9) : whole(s.leftToday)}
+          animate
+          tone="inherit"
+          className={cx("figure mt-1.5 block text-[44px] leading-none sm:text-[52px]", over || short ? "text-hero-spent" : "text-on-hero")}
+        />
+
+        {/* Today: what's gone out of today's amount. */}
+        <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-hero-track" aria-hidden="true">
+          <div
+            className={cx("animate-grow-x h-full rounded-full transition-[width] duration-700 ease-out", over || short ? "bg-hero-spent" : "bg-hero-gold")}
+            style={{ width: `${used * 100}%` }}
           />
         </div>
-        <Button size="sm" onClick={() => setPlanOpen(true)} className="shrink-0">
-          Plan <ChevronRight className="-mr-1 h-4 w-4" />
-        </Button>
-      </div>
-
-      {/* Today: what's gone out of today's amount. */}
-      <div className="mt-4 h-2 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
-        <div
-          className={cx("animate-grow-x h-full rounded-full transition-[width] duration-700 ease-out", over || short ? "bg-danger" : "bg-accent")}
-          style={{ width: `${used * 100}%` }}
-        />
-      </div>
-      <p className="mt-2 flex justify-between gap-3 text-[13px] text-ink-3">
-        <span>{s.spentToday > 0 ? `${rupees(Math.round(s.spentToday))} spent today` : "Nothing spent today"}</span>
-        {!short && <span>of {rupees(whole(s.perDay))}</span>}
-      </p>
-
-      <p className="mt-3 text-[14px] leading-snug text-ink-2">
-        {short ? (
-          s.free < 0 ? (
-            <>
-              What's due {untilText(s)} is <strong className="font-semibold text-danger">{rupees(-s.free)}</strong> more than your accounts hold
-              {s.keepAside > 0 ? " after what you keep aside" : ""}.
-            </>
+        <p className="mt-2 text-[13px] leading-snug text-on-hero-2">
+          {short ? (
+            s.free < 0 ? (
+              <>
+                What's due {untilText(s)} is <strong className="font-semibold text-on-hero">{rupees(-s.free)}</strong> more than your accounts hold
+                {s.keepAside > 0 ? " after what you keep aside" : ""}.
+              </>
+            ) : (
+              <>Everything in your accounts is due or kept aside {untilText(s)}.</>
+            )
+          ) : over ? (
+            s.tomorrow !== null ? (
+              <>
+                Spend nothing more today and it's <strong className="font-semibold text-on-hero">{rupees(whole(s.tomorrow))}</strong> a day from tomorrow.
+              </>
+            ) : (
+              <>Salary's due tomorrow.</>
+            )
           ) : (
-            <>Everything in your accounts is due or kept aside {untilText(s)}.</>
-          )
-        ) : over ? (
-          s.tomorrow !== null ? (
             <>
-              Spend nothing more today and it's <strong className="font-semibold text-ink">{rupees(whole(s.tomorrow))}</strong> a day from tomorrow, {untilText(s)}.
+              {s.spentToday > 0 ? `${rupees(Math.round(s.spentToday))} spent today of ` : ""}
+              <strong className="font-semibold text-on-hero">{rupees(whole(s.perDay))}</strong> a day {untilText(s)} · {plural(s.days, "day")}
             </>
-          ) : (
-            <>Salary's due tomorrow.</>
-          )
-        ) : (
-          <>
-            <strong className="font-semibold text-ink">{rupees(whole(s.perDay))}</strong> a day {untilText(s)} · {plural(s.days, "day")}
-          </>
-        )}
-      </p>
+          )}
+        </p>
+
+        {/* How the month is going. */}
+        <div className={cx("mt-5 border-t border-hero-2 pt-4 transition-opacity", loading && "opacity-70")}>
+          <div className="mb-2.5 flex items-center justify-between gap-3 text-[12px] font-semibold text-on-hero-2">
+            <span>{monthName} so far</span>
+            {income > 0 && <span>{pct(Math.max(0, left), income)}% of income left</span>}
+          </div>
+          <div className="mb-3 flex h-1 gap-[3px] overflow-hidden rounded-full bg-hero-track" aria-hidden="true">
+            <div className="animate-grow-x rounded-full bg-hero-spent" style={{ width: w(spent) }} />
+            <div className="animate-grow-x rounded-full bg-hero-invest" style={{ width: w(invested), animationDelay: "120ms" }} />
+            <div className="animate-grow-x rounded-full bg-hero-gold" style={{ width: w(left), animationDelay: "240ms" }} />
+          </div>
+          <dl className="grid grid-cols-4 gap-2">
+            <MonthStat label="In" value={income} dot="bg-on-hero" />
+            <MonthStat label="Spent" value={spent} dot="bg-hero-spent" />
+            <MonthStat label="Invested" value={invested} dot="bg-hero-invest" />
+            <MonthStat label="Left" value={left} dot="bg-hero-gold" />
+          </dl>
+        </div>
+      </section>
 
       {s.salaryJustIn && (
         <button
           type="button"
           onClick={() => setPlanOpen(true)}
-          className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-accent-bg px-3.5 py-3 text-left transition-transform active:scale-[0.99]"
+          className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-accent-bg px-3.5 py-3 text-left transition-transform active:scale-[0.99]"
         >
           <PartyPopper className="h-5 w-5 shrink-0 text-accent" />
           <span className="min-w-0 flex-1 text-[14px] text-ink">
@@ -107,7 +130,7 @@ export function SafeToSpendCard() {
         <button
           type="button"
           onClick={() => setAddingIncome(true)}
-          className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-surface-2 px-3.5 py-3 text-left transition-transform active:scale-[0.99]"
+          className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-surface-2 px-3.5 py-3 text-left transition-transform active:scale-[0.99]"
         >
           <CalendarClock className="h-5 w-5 shrink-0 text-ink-2" />
           <span className="min-w-0 flex-1 text-[14px] text-ink">Add your salary day, so it plans from one pay day to the next.</span>
@@ -117,7 +140,21 @@ export function SafeToSpendCard() {
 
       <PlanSheet s={s} open={planOpen} onClose={() => setPlanOpen(false)} />
       <IncomeForm open={addingIncome} onClose={() => setAddingIncome(false)} income={null} />
-    </section>
+    </>
+  );
+}
+
+function MonthStat({ label, value, dot }: { label: string; value: number; dot: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="flex items-center gap-1 text-[11.5px] font-medium text-on-hero-2">
+        <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
+        {label}
+      </dt>
+      <dd>
+        <Money value={value} animate tone="inherit" className="figure mt-0.5 block truncate text-[15px] text-on-hero sm:text-[18px]" />
+      </dd>
+    </div>
   );
 }
 

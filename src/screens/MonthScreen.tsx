@@ -15,14 +15,14 @@ import { budgetFor, daysLeftInMonth, spendingRows, type SpendingRow } from "../l
 import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
 import { MonthByMonth } from "../components/MonthByMonth";
 import { MoneyIn, SummaryCard } from "../components/SummaryCard";
-import { SafeToSpendCard } from "../components/SafeToSpend";
+import { SafeToSpendHero } from "../components/SafeToSpend";
 import { MonthSlide } from "../components/MonthSlide";
 import { changeFrom, comparedSpending, comparisonFor, comparisonLabel, hasMoney, monthTotals } from "../lib/trendMath";
 import { cardLimitLeft, netWorthParts } from "../lib/wealth";
 import { compactRupees, exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
 import { MonthSwitcher, EntryList } from "../components/entries";
 import { AccountForm } from "./settings/AccountForm";
-import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, ScreenSkeleton, Sheet, SkeletonBars, SkeletonRows } from "../components/ui";
+import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, ScreenSkeleton, Segmented, Sheet, SkeletonBars, SkeletonRows } from "../components/ui";
 import { cx } from "../components/styles";
 
 export default function MonthScreen() {
@@ -84,16 +84,13 @@ export default function MonthScreen() {
 
   return (
     <div>
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <header className="mb-4 flex items-center justify-between gap-3">
         <MonthSwitcher />
-        <Link to="/wealth" className="hidden items-center gap-1.5 text-sm text-ink-2 hover:text-ink sm:flex">
-          Net worth <Money value={worth.total} className="font-semibold" />
-        </Link>
       </header>
 
       <MonthSlide>
       {noIncomeYet && (
-        <div className="mb-4 flex items-center gap-3 rounded-card border border-line bg-income-bg px-4 py-3">
+        <div className="mb-3 flex items-center gap-3 rounded-2xl bg-income-bg px-3.5 py-2.5">
           <Briefcase className="h-5 w-5 shrink-0 text-income" />
           <p className="flex-1 text-sm text-ink">Salary not logged for {monthName} yet.</p>
           <Button size="sm" variant="secondary" onClick={() => openEntry({ mode: "income", category: "Salary" })}>
@@ -102,47 +99,17 @@ export default function MonthScreen() {
         </div>
       )}
 
-      {isCurrentMonth(month) && <SafeToSpendCard />}
-
-      <SummaryCard summary={summary} loading={entries === null} name={monthName} />
-
-      <AccountTiles accounts={accounts} onOpen={setChecking} />
-
-      {reviewYear !== null && (
-        <Link
-          to={`/year/${reviewYear}`}
-          className="mt-4 flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 shadow-card transition-[border-color,transform] duration-150 hover:border-line-strong active:scale-[0.99]"
-        >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent-bg text-accent">
-            <Sparkles className="h-5 w-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-semibold text-ink">Your {reviewYear} in review</span>
-            <span className="block truncate text-[13px] text-ink-3">
-              {reviewYear === today.getFullYear() ? "How the year has gone so far" : "How last year went"}, month by month
-            </span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" />
-        </Link>
+      {isCurrentMonth(month) ? (
+        <SafeToSpendHero summary={summary} loading={entries === null} monthName={monthName} />
+      ) : (
+        <SummaryCard summary={summary} loading={entries === null} name={monthName} />
       )}
 
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <WhereItWent summary={summary} compare={compare} loading={entries === null} />
+      <AccountStrip accounts={accounts} worth={worth.total} onOpen={setChecking} />
+
+      <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <DueThisMonth entries={entries} />
-        {months && months.filter(hasMoney).length >= 2 && (
-          <MonthByMonth
-            key={`${month.year}-${month.month}`}
-            months={months}
-            loading={!!past?.loading || entries === null}
-            action={
-              <Link to={`/year/${month.year}`} className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
-                See {month.year} <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            }
-          />
-        )}
-        {isCurrentMonth(month) && <NextMonths entries={entries} />}
-        <MoneyIn summary={summary} loading={entries === null} />
+        <WhereItWent summary={summary} compare={compare} loading={entries === null} />
         <Card>
           <CardHeader
             title="Recent entries"
@@ -157,9 +124,16 @@ export default function MonthScreen() {
           ) : entries.length === 0 ? (
             <p className="py-6 text-center text-sm text-ink-3">Nothing logged in {monthName} yet.</p>
           ) : (
-            <EntryList entries={entries.slice(0, 6)} onOpen={editEntry} />
+            <EntryList entries={entries.slice(0, RECENT)} onOpen={editEntry} />
           )}
         </Card>
+        <Trends
+          months={months}
+          monthsLoading={!!past?.loading || entries === null}
+          entries={entries}
+          summary={summary}
+          reviewYear={reviewYear}
+        />
       </div>
 
       </MonthSlide>
@@ -170,32 +144,105 @@ export default function MonthScreen() {
   );
 }
 
-/** Each account's balance; tap one (say the PhonePe wallet) to check it. */
-function AccountTiles({ accounts, onOpen }: { accounts: Account[]; onOpen: (a: Account) => void }) {
+/** Entries shown under Recent entries. */
+const RECENT = 4;
+
+/**
+ * Each account's balance side by side, with net worth beside the heading;
+ * tap one (say the PhonePe wallet) to check it. More than fit scroll sideways.
+ */
+function AccountStrip({ accounts, worth, onOpen }: { accounts: Account[]; worth: number; onOpen: (a: Account) => void }) {
   const outlooks = useTopUpOutlooks();
   return (
-    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
-      {accounts.map((a) => (
-        <button
-          key={a.id}
-          type="button"
-          onClick={() => onOpen(a)}
-          className="min-w-0 rounded-card border border-line bg-surface px-4 py-3.5 text-left shadow-card transition-[border-color,transform] duration-150 hover:border-line-strong active:scale-[0.98]"
-        >
-          <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink-2">
-            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.color || "var(--text-3)" }} />
-            <span className="truncate">{a.name}</span>
-          </span>
-          <Money value={a.balance} exact animate tone={a.balance < 0 ? "expense" : "neutral"} className="figure mt-1 block text-[21px] leading-tight" />
-          {cardLimitLeft(a) !== null && (
-            <span className="mt-0.5 block truncate text-[12px] text-ink-3">
-              <Money value={cardLimitLeft(a) ?? 0} exact /> left to spend
+    <section className="mt-5" aria-labelledby="accounts-title">
+      <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
+        <h2 id="accounts-title" className="text-[16px] font-semibold tracking-[-0.01em] text-ink">
+          Accounts
+        </h2>
+        <Link to="/wealth" className="flex items-center gap-1 text-[13px] text-ink-2 hover:text-ink">
+          Net worth <Money value={worth} className="font-semibold text-ink" />
+          <ChevronRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+      <div className="no-scrollbar -mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-4">
+        {accounts.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            onClick={() => onOpen(a)}
+            className="min-w-[148px] flex-1 snap-start rounded-2xl border border-line bg-surface px-3.5 py-3 text-left shadow-card transition-[border-color,transform] duration-150 hover:border-line-strong active:scale-[0.98] sm:min-w-0"
+          >
+            <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-2">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.color || "var(--text-3)" }} />
+              <span className="truncate">{a.name}</span>
             </span>
-          )}
-          {outlooks?.filter((o) => o.wallet.id === a.id).map((o) => <TopUpChanceLine key={o.wallet.id} o={o} />)}
-        </button>
-      ))}
-    </div>
+            <Money value={a.balance} exact animate tone={a.balance < 0 ? "expense" : "neutral"} className="figure mt-1 block truncate text-[19px] leading-tight" />
+            {cardLimitLeft(a) !== null && (
+              <span className="mt-0.5 block truncate text-[12px] text-ink-3">
+                <Money value={cardLimitLeft(a) ?? 0} exact /> left
+              </span>
+            )}
+            {outlooks?.filter((o) => o.wallet.id === a.id).map((o) => <TopUpChanceLine key={o.wallet.id} o={o} />)}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+type TrendTab = "months" | "forecast" | "in";
+
+/**
+ * The charts, one at a time: the last six months side by side, where the
+ * balance is heading, and where the money came from and went into.
+ */
+function Trends({
+  months,
+  monthsLoading,
+  entries,
+  summary,
+  reviewYear,
+}: {
+  months: ReturnType<typeof monthTotals> | null;
+  monthsLoading: boolean;
+  entries: Transaction[] | null;
+  summary: ReturnType<typeof summarize>;
+  reviewYear: number | null;
+}) {
+  const month = useAppStore((s) => s.month);
+  const tabs: { value: TrendTab; label: string }[] = [];
+  if (months && months.filter(hasMoney).length >= 2) tabs.push({ value: "months", label: "Months" });
+  if (isCurrentMonth(month)) tabs.push({ value: "forecast", label: "Forecast" });
+  tabs.push({ value: "in", label: "Money in" });
+  const [tab, setTab] = useState<TrendTab>("months");
+  const shown = tabs.some((t) => t.value === tab) ? tab : tabs[0].value;
+  const year = reviewYear ?? month.year;
+
+  return (
+    <section aria-labelledby="trends-title">
+      <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
+        <h2 id="trends-title" className="text-[16px] font-semibold tracking-[-0.01em] text-ink">
+          Trends
+        </h2>
+        <Link to={`/year/${year}`} className="flex items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
+          {reviewYear !== null && <Sparkles className="h-3.5 w-3.5 text-accent" />}
+          {reviewYear !== null ? `Your ${year} in review` : `See ${year}`}
+          <ChevronRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+      {tabs.length > 1 && (
+        <div className="mb-3">
+          <Segmented size="sm" options={tabs} value={shown} onChange={setTab} />
+        </div>
+      )}
+      <div key={shown} className="animate-fade">
+        {shown === "months" && months && (
+          <MonthByMonth key={`${month.year}-${month.month}`} months={months} loading={monthsLoading} />
+        )}
+        {shown === "forecast" && <NextMonths entries={entries} />}
+        {shown === "in" && <MoneyIn summary={summary} loading={entries === null} />}
+      </div>
+    </section>
   );
 }
 
@@ -217,12 +264,16 @@ function WhereItWent({ summary, compare, loading }: { summary: ReturnType<typeof
   const daysLeft = daysLeftInMonth(month.year, month.month);
   const monthName = monthLabel(month.year, month.month).split(" ")[0];
   const canAdd = categoriesFor("expense", custom).some((c) => !budgetFor(budgets, c.name));
+  const [showAll, setShowAll] = useState(false);
+  const pinned = (r: SpendingRow, i: number) => i < TOP_SPENDING || r.line?.status === "over" || r.line?.status === "near";
+  const foldable = rows.filter((r, i) => !pinned(r, i)).length + (rest > 0 ? 1 : 0) > 1;
+  const shownRows = showAll || !foldable ? rows : rows.filter(pinned);
 
   return (
     <Card>
       <CardHeader
         title="Where it went"
-        sub={summary.spent > 0 ? `${rupees(summary.spent)} spent` : undefined}
+        sub={summary.spent > 0 ? `${rupees(summary.spent)} spent${compare ? ` · compared with ${compare.label}` : ""}` : undefined}
         action={
           canAdd ? (
             <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setEditing({ category: null })}>
@@ -237,7 +288,7 @@ function WhereItWent({ summary, compare, loading }: { summary: ReturnType<typeof
         <p className="py-6 text-center text-sm text-ink-3">No spending logged.</p>
       ) : (
         <ul className="-mx-2 flex flex-col gap-0.5">
-          {rows.map((r) => (
+          {shownRows.map((r) => (
             <SpendingItem
               key={r.name}
               row={r}
@@ -249,7 +300,7 @@ function WhereItWent({ summary, compare, loading }: { summary: ReturnType<typeof
               onOpen={() => setEditing({ category: r.name })}
             />
           ))}
-          {rest > 0 && (
+          {rest > 0 && (showAll || !foldable) && (
             <li className="px-2 py-1.5">
               <div className="mb-1 flex items-center justify-between gap-2 text-sm">
                 <span className="flex min-w-0 items-center gap-2">
@@ -268,12 +319,18 @@ function WhereItWent({ summary, compare, loading }: { summary: ReturnType<typeof
           )}
         </ul>
       )}
-      {rows.length > 0 && (
-        <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
-          {compare && <>Arrows show the change from {compare.label}. </>}
-          {budgets.length === 0 && "Tap a category to give it a monthly budget."}
-        </p>
+      {foldable && !loading && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((v) => !v)}
+          className="mt-2 flex w-full items-center justify-center gap-1 rounded-full bg-surface-2 py-2 text-[13px] font-semibold text-ink-2 transition-[background-color,transform] duration-150 hover:bg-surface-3 active:scale-[0.99]"
+        >
+          {showAll ? "Show less" : `Show all ${rows.length + (rest > 0 ? 1 : 0)}`}
+          <ChevronDown className={cx("h-4 w-4 transition-transform", showAll && "rotate-180")} />
+        </button>
       )}
+      {rows.length > 0 && budgets.length === 0 && <p className="mt-3 text-[13px] text-ink-3">Tap a category to give it a monthly budget.</p>}
       <BudgetSheet target={editing} spentBy={summary.spentBy} monthName={monthName} onClose={() => setEditing(null)} />
     </Card>
   );
@@ -356,7 +413,9 @@ function SpendingItem({
 }
 
 /** How many unpaid payments "Due this month" shows before folding the rest. */
-const FIRST_DUE = 4;
+const FIRST_DUE = 3;
+/** Spending categories shown before "Show all". */
+const TOP_SPENDING = 4;
 
 function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
   const month = useAppStore((s) => s.month);
@@ -462,7 +521,15 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
     <Card>
       <CardHeader
         title="Due this month"
-        sub={due.length ? (unpaidTotal > 0 ? `${exactRupees(unpaidTotal)} still to pay` : "All paid") : undefined}
+        sub={
+          due.length
+            ? unpaidTotal > 0
+              ? isCurrentMonth(month)
+                ? `${rupees(unpaidTotal)} to pay · ${cash - unpaidTotal < 0 ? `${rupees(unpaidTotal - cash)} short` : `${rupees(cash - unpaidTotal)} left after`}`
+                : `${rupees(unpaidTotal)} still to pay`
+              : "All paid"
+            : undefined
+        }
         action={
           <Link to="/settings#recurring" className="text-[13px] font-medium text-ink-2 hover:text-ink">
             Manage
@@ -514,24 +581,6 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
         </>
       )}
 
-      {/* Like the "difference" line of a monthly budget sheet: money in the
-          accounts now, minus what's still to go out this month. */}
-      {isCurrentMonth(month) && due.length > 0 && (
-        <div className="mt-3 rounded-xl bg-surface-2 px-3 py-2.5 text-sm">
-          <div className="flex justify-between text-ink-2">
-            <span>In your accounts now</span>
-            <Money value={cash} exact />
-          </div>
-          <div className="flex justify-between text-ink-2">
-            <span>Still to pay this month</span>
-            <Money value={-unpaidTotal} exact sign="auto" />
-          </div>
-          <div className="mt-1.5 flex justify-between border-t border-line pt-1.5 font-semibold text-ink">
-            <span>Left after paying</span>
-            <Money value={cash - unpaidTotal} exact sign="auto" tone={cash - unpaidTotal < 0 ? "expense" : "neutral"} />
-          </div>
-        </div>
-      )}
 
       <Sheet open={!!paying} onClose={() => setPaying(null)} title="Paid from which account?">
         {paying && (

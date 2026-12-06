@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { addDoc, collection } from "firebase/firestore";
-import { Plus } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { db, auth } from "../lib/firebase";
 import { useAppStore, defaultAccount, spendingAccount, type EntryMode, type EntryPreset } from "../lib/store";
-import { createEntry, deleteEntry, updateEntry, addUpcomingBill, type EntryInput } from "../lib/transactions";
+import { createEntry, deleteEntry, updateEntry, addUpcomingBill, inBackground, type EntryInput } from "../lib/transactions";
+import { addCategory } from "../lib/labels";
 import { DEFAULT_EVERY_DAYS, recurringFromEntry } from "../lib/bills";
 import { canonicalCategory, categoriesFor, lookupCategory, SWATCHES } from "../lib/categories";
 import { dateInputToISO, isInvestment, toDateInput, txnDate } from "../lib/entries";
 import { exactRupees, parseAmount } from "../lib/format";
-import type { CategoryKind, Transaction, UpcomingBill } from "../lib/types";
-import { AccountPicker, Chip, ErrorNote, Field, FormFooter, MoneyInput, Segmented, Select, Sheet, TextInput, Toggle } from "./ui";
+import type { CategoryKind, CustomCategory, Transaction, UpcomingBill } from "../lib/types";
+import { AccountPicker, Chip, ErrorNote, Field, FormFooter, IconButton, MoneyInput, Segmented, Select, Sheet, TextInput, Toggle } from "./ui";
 import { INVESTMENT_CATEGORY, cardLimitLeft } from "../lib/wealthMath";
 import { cx } from "./styles";
 
@@ -77,7 +78,11 @@ function EntryFormBody({
 }) {
   const accounts = useAppStore((s) => s.accounts);
   const labels = useAppStore((s) => s.labels);
-  const custom = useAppStore((s) => s.categories);
+  const stored = useAppStore((s) => s.categories);
+  // Categories added from this form show (and save with their icon) straight
+  // away, before the saved list catches up.
+  const [fresh, setFresh] = useState<CustomCategory[]>([]);
+  const custom = [...stored, ...fresh.filter((f) => !stored.some((c) => c.kind === f.kind && c.name === f.name))];
   const investments = useAppStore((s) => s.investments);
   const primary = defaultAccount(accounts);
   const spending = spendingAccount(accounts);
@@ -115,6 +120,8 @@ function EntryFormBody({
   /** Invest entries: the holding the money went into ("" = none). */
   const [investmentId, setInvestmentId] = useState(edit?.investmentId ?? "");
   const [newLabel, setNewLabel] = useState("");
+  /** A category being added right here: its icon and name. */
+  const [newCategory, setNewCategory] = useState<{ emoji: string; name: string } | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -148,6 +155,26 @@ function EntryFormBody({
     }
     setChosenLabels((cur) => (cur.includes(name) ? cur : [...cur, name]));
     setNewLabel("");
+  };
+
+  /** Adds the category typed in (or picks the one it matches) and files the entry under it. */
+  const addNewCategory = () => {
+    if (!newCategory || mode === "transfer") return;
+    const name = newCategory.name.replace(/\s+/g, " ").trim();
+    if (!name) return;
+    const kind = KIND[mode];
+    const existing = categoriesFor(kind, custom).find((c) => c.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      setCategory(existing.name);
+      setNewCategory(null);
+      return;
+    }
+    const emoji = newCategory.emoji.trim() || "🏷️";
+    const color = SWATCHES[custom.length % SWATCHES.length];
+    inBackground(addCategory(kind, name, emoji, color), `The category ${name}`);
+    setFresh((cur) => [...cur, { id: `new:${kind}:${name}`, kind, name, emoji, color, createdAt: new Date().toISOString() }]);
+    setCategory(name);
+    setNewCategory(null);
   };
 
   const build = (): EntryInput | string => {
@@ -303,7 +330,59 @@ function EntryFormBody({
                 {c.name}
               </button>
             ))}
+            {!newCategory && (
+              <button
+                type="button"
+                onClick={() => setNewCategory({ emoji: "", name: "" })}
+                className="inline-flex h-9 items-center gap-1 rounded-full border border-dashed border-line-strong px-3 text-[13px] font-medium text-ink-2 transition-[border-color,color,transform] duration-150 hover:border-accent hover:text-ink active:scale-[0.97]"
+              >
+                <Plus className="h-4 w-4" />
+                New
+              </button>
+            )}
           </div>
+          {newCategory && (
+            <div className="mt-2.5 flex items-center gap-2">
+              <input
+                value={newCategory.emoji}
+                onChange={(e) => setNewCategory({ ...newCategory, emoji: e.target.value })}
+                placeholder="🏷️"
+                maxLength={4}
+                aria-label="Icon for the new category (an emoji)"
+                className="h-11 w-12 shrink-0 rounded-full border border-line bg-surface text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] focus:border-accent focus:outline-none focus:ring-4 focus:ring-[var(--focus-ring)] text-center text-lg"
+              />
+              <input
+                autoFocus
+                value={newCategory.name}
+                onChange={(e) => setNewCategory({ ...newCategory, name: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addNewCategory();
+                  } else if (e.key === "Escape") {
+                    // Closes just this, not the whole form.
+                    e.stopPropagation();
+                    setNewCategory(null);
+                  }
+                }}
+                placeholder="New category, like Pets"
+                aria-label="New category name"
+                maxLength={30}
+                className="h-11 w-0 min-w-0 flex-1 rounded-full border border-line bg-surface text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] focus:border-accent focus:outline-none focus:ring-4 focus:ring-[var(--focus-ring)] px-3.5 text-[15px]"
+              />
+              <button
+                type="button"
+                onClick={addNewCategory}
+                disabled={!newCategory.name.trim()}
+                className="h-11 shrink-0 rounded-full bg-primary px-4 text-[14px] font-semibold text-on-primary transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40"
+              >
+                Add
+              </button>
+              <IconButton label="Cancel new category" onClick={() => setNewCategory(null)} className="shrink-0">
+                <X className="h-4 w-4" />
+              </IconButton>
+            </div>
+          )}
         </Field>
       )}
 

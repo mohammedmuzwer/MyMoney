@@ -9,7 +9,7 @@ import { billsForMonth, cycleDays, entryTypeForBill, isAutoDaily, isAutoPay, typ
 import type { Account, AccountType, Transaction } from "../lib/types";
 import { AccountSheet } from "../components/AccountSheet";
 import { NextMonths } from "../components/NextMonths";
-import { markBillPaid } from "../lib/transactions";
+import { useMarkPaid } from "../components/MarkPaid";
 import { categoriesFor, lookupCategory } from "../lib/categories";
 import { budgetFor, daysLeftInMonth, spendingRows, type SpendingRow } from "../lib/budgetMath";
 import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
@@ -23,7 +23,7 @@ import { compactRupees, exactRupees, monthLabel, ordinal, pct, rupees, shortDate
 import { MonthSwitcher, EntryList } from "../components/entries";
 import { AccountForm } from "./settings/AccountForm";
 import { CategoryIcon } from "../components/CategoryIcon";
-import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, ScreenSkeleton, Segmented, Sheet, SkeletonBars, SkeletonRows } from "../components/ui";
+import { Button, Card, CardHeader, EmptyState, Money, ScreenSkeleton, Segmented, SkeletonBars, SkeletonRows } from "../components/ui";
 import { cx } from "../components/styles";
 
 export default function MonthScreen() {
@@ -460,26 +460,7 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
     () => billsForMonth(bills, month.year, month.month, undefined, entries ?? []),
     [bills, month, entries],
   );
-  const [paying, setPaying] = useState<BillInMonth | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-
-  const pay = async (item: BillInMonth, accountId?: string) => {
-    const acc = accounts.find((a) => a.id === (accountId ?? item.bill.accountId));
-    if (!acc) return setPaying(item);
-    setBusyId(item.bill.id);
-    setError("");
-    try {
-      await markBillPaid(item.bill, acc, item.due, item.spent > 0 ? item.left : undefined);
-      setPaying(null);
-      useAppStore.getState().showToast("Marked paid");
-    } catch (e) {
-      console.error("Mark paid failed", e);
-      setError("Couldn't mark it paid. Try again.");
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const { pay, busyId, error, sheet } = useMarkPaid();
 
   const unpaidTotal = due.reduce((s, d) => s + d.left, 0);
   const cash = accounts.reduce((s, a) => s + (a.balance ?? 0), 0);
@@ -615,17 +596,7 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
         </>
       )}
 
-
-      <Sheet open={!!paying} onClose={() => setPaying(null)} title="Paid from which account?">
-        {paying && (
-          <>
-            <p className="mb-3 text-sm text-ink-2">
-              {paying.bill.name} · {rupees(paying.spent > 0 ? paying.left : paying.amount)}. It'll be remembered for next time.
-            </p>
-            <AccountPicker accounts={accounts} value="" onChange={(id) => void pay(paying, id)} />
-          </>
-        )}
-      </Sheet>
+      {sheet}
     </Card>
   );
 }

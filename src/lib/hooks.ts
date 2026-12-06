@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { moveLaterEntriesToDue, runAutoTopUp, subscribeBillPayments, subscribeEntriesBetween, subscribeEntriesSince, subscribeMonthTransactions, syncAutoPayments, syncDailyPayments } from "./transactions";
-import { billsForMonth, isAutoDaily, isAutoPay } from "./bills";
+import { billsForMonth, isAutoDaily, isAutoPay, upcomingPayments, type BillInMonth } from "./bills";
 import { activeTopUp, SPEED_DAYS, topUpOutlook, topUpsNeeded, type TopUpOutlook } from "./topUp";
 import { toDateInput, txnDate } from "./entries";
 import { loanSavedAt } from "./forecast";
@@ -128,6 +128,19 @@ export function useLaterEntriesToDue() {
         lastLaterCheck = "";
       });
   }, [loaded, uid, today]);
+}
+
+/**
+ * What's still to pay, soonest first (see upcomingPayments), counting what's
+ * been paid toward each this month. Null while this month's entries load.
+ */
+export function useUpcomingPayments(): BillInMonth[] | null {
+  const bills = useAppStore((s) => s.bills);
+  const today = useToday();
+  const [y, m] = today.split("-").map(Number);
+  const entries = useMonthEntries(y, m - 1);
+  // Worked out again on a new day, so what was due yesterday shows as overdue.
+  return useMemo(() => (entries ? upcomingPayments(bills, new Date(`${today}T12:00:00`), entries) : null), [bills, entries, today]);
 }
 
 /** How often gold and silver are moved to the live price while the app is in front. */

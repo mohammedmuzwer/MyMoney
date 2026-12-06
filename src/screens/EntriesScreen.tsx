@@ -1,19 +1,23 @@
 import { useMemo, useState } from "react";
-import { Search, ListChecks, SlidersHorizontal, X } from "lucide-react";
+import { CalendarClock, Search, ListChecks, SlidersHorizontal, X } from "lucide-react";
 import { useAppStore } from "../lib/store";
-import { useMonthEntries } from "../lib/hooks";
+import { useMonthEntries, useUpcomingPayments } from "../lib/hooks";
+import { UPCOMING_DAYS } from "../lib/bills";
 import { isIncome, isInvestment, isSpending, isWithdrawal } from "../lib/entries";
 import { monthLabel } from "../lib/format";
 import type { Transaction } from "../lib/types";
 import { MonthSwitcher, EntryList } from "../components/entries";
 import { MonthSlide } from "../components/MonthSlide";
+import { UpcomingPayments } from "../components/UpcomingPayments";
 import { Button, Card, Chip, EmptyState, Money, PageHeader, SkeletonRows } from "../components/ui";
 import { inputClass, cx } from "../components/styles";
 
-type Kind = "all" | "income" | "spent" | "invested" | "transfer";
+/** "upcoming" isn't logged entries: it's what's still to pay. */
+type Kind = "all" | "upcoming" | "income" | "spent" | "invested" | "transfer";
 
 const KINDS: { value: Kind; label: string }[] = [
   { value: "all", label: "All" },
+  { value: "upcoming", label: "Upcoming" },
   { value: "spent", label: "Spent" },
   { value: "income", label: "Income" },
   { value: "invested", label: "Invested" },
@@ -34,6 +38,7 @@ export default function EntriesScreen() {
   const editEntry = useAppStore((s) => s.editEntry);
   const openEntry = useAppStore((s) => s.openEntry);
   const entries = useMonthEntries(month.year, month.month);
+  const upcoming = useUpcomingPayments();
 
   const [kind, setKind] = useState<Kind>("all");
   const [search, setSearch] = useState("");
@@ -63,20 +68,25 @@ export default function EntriesScreen() {
     [shown],
   );
   const filtered = kind !== "all" || !!search.trim() || !!accountId || !!label;
+  const ahead = kind === "upcoming";
   const narrowed = Number(!!accountId) + Number(!!label);
   const account = accounts.find((a) => a.id === accountId);
   const labelColor = labels.find((l) => l.name === label)?.color;
-  const clearAll = () => {
-    setKind("all");
+  const clearFilters = () => {
     setSearch("");
     setAccountId("");
     setLabel("");
+  };
+  const clearAll = () => {
+    setKind("all");
+    clearFilters();
   };
 
   return (
     <div>
       <PageHeader title="Entries">
-        <MonthSwitcher />
+        {/* Upcoming isn't one month: it's from today on. */}
+        {ahead ? <span className="py-2.5 text-[15px] font-medium text-ink-2">Next {UPCOMING_DAYS} days</span> : <MonthSwitcher />}
       </PageHeader>
 
       {/* Search, with the account and label filters one tap away */}
@@ -87,8 +97,8 @@ export default function EntriesScreen() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search entries"
-            aria-label="Search entries"
+            placeholder={ahead ? "Search upcoming" : "Search entries"}
+            aria-label={ahead ? "Search upcoming payments" : "Search entries"}
             className={cx(inputClass, "pl-10 pr-10 [&::-webkit-search-cancel-button]:hidden")}
           />
           {search && (
@@ -153,7 +163,9 @@ export default function EntriesScreen() {
       <div className="no-scrollbar -mx-4 mb-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0" data-no-swipe>
         {KINDS.map((k) => (
           <Chip key={k.value} active={kind === k.value} onClick={() => setKind(k.value)}>
+            {k.value === "upcoming" && <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />}
             {k.label}
+            {k.value === "upcoming" && !!upcoming?.length && <span className="opacity-60">{upcoming.length}</span>}
           </Chip>
         ))}
       </div>
@@ -179,6 +191,11 @@ export default function EntriesScreen() {
         </div>
       )}
 
+      {ahead ? (
+        <Card>
+          <UpcomingPayments items={upcoming} search={search} accountId={accountId} label={label} onClearFilters={clearFilters} />
+        </Card>
+      ) : (
       <MonthSlide>
       <Card>
         {entries === null ? (
@@ -217,6 +234,7 @@ export default function EntriesScreen() {
         )}
       </Card>
       </MonthSlide>
+      )}
     </div>
   );
 }

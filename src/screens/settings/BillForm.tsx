@@ -23,7 +23,7 @@ const kindOf = (b: UpcomingBill | null): Kind =>
 /** Add or edit a recurring payment. */
 export function BillForm({ open, onClose, bill }: { open: boolean; onClose: () => void; bill: UpcomingBill | null }) {
   return (
-    <Sheet open={open} onClose={onClose} title={bill ? "Edit recurring payment" : "Add recurring payment"}>
+    <Sheet open={open} onClose={onClose} title={bill ? (bill.frequency === "once" ? "Edit one-time payment" : "Edit recurring payment") : "Add recurring payment"}>
       {open && <BillBody bill={bill} onDone={onClose} />}
     </Sheet>
   );

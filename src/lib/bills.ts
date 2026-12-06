@@ -235,6 +235,39 @@ export const billsForMonth = (
     );
 };
 
+/** How far ahead Upcoming looks for recurring payments. One-time ones show however far ahead they are. */
+export const UPCOMING_DAYS = 30;
+
+/**
+ * What's still to pay, soonest first: anything overdue, the rest of this
+ * month, recurring payments due in the next 30 days, and one-time payments
+ * however far ahead. Pass this month's entries to count what's been paid
+ * toward each.
+ */
+export const upcomingPayments = (
+  bills: UpcomingBill[],
+  now = new Date(),
+  entries: Transaction[] = [],
+  days = UPCOMING_DAYS,
+): BillInMonth[] => {
+  const until = addDays(dayStart(now), days);
+  const current = monthIndex(now);
+  const out: BillInMonth[] = [];
+  for (let m = current; m <= current + 12; m++) {
+    for (const d of billsForMonth(bills, Math.floor(m / 12), m % 12, now, m === current ? entries : [])) {
+      if (d.paid) continue;
+      // Later months: only what falls in the window (a daily one is taken as it goes), and one-time payments.
+      if (m > current && d.bill.frequency !== "once" && (d.bill.frequency === "daily" || d.due > until)) continue;
+      out.push(d);
+    }
+  }
+  return out.sort((a, b) => a.due.getTime() - b.due.getTime() || a.bill.name.localeCompare(b.bill.name));
+};
+
+/** Can be marked paid now: this month's or an overdue one, or a one-time payment (paid early, it's dated today). */
+export const payableNow = (d: Pick<BillInMonth, "bill" | "due">, now = new Date()) =>
+  d.bill.frequency === "once" || monthIndex(d.due) <= monthIndex(now);
+
 /**
  * The entry that paying a recurring payment creates. For a past month it is
  * dated on that month's due date so it lands in that month; a one-time

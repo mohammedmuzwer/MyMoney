@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { addDoc, collection } from "firebase/firestore";
-import { Plus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
 import { db, auth } from "../lib/firebase";
 import { useAppStore, defaultAccount, spendingAccount, type EntryMode, type EntryPreset } from "../lib/store";
 import { createEntry, deleteEntry, updateEntry, addUpcomingBill, inBackground, type EntryInput } from "../lib/transactions";
 import { addCategory } from "../lib/labels";
+import { categoryChips, categoryUse, entryMode } from "../lib/categoryUse";
+import { useCategoryHistory } from "../lib/hooks";
 import { DEFAULT_EVERY_DAYS, recurringFromEntry } from "../lib/bills";
 import { canonicalCategory, categoriesFor, lookupCategory, SWATCHES } from "../lib/categories";
-import { dateInputToISO, isInvestment, toDateInput, txnDate } from "../lib/entries";
+import { dateInputToISO, toDateInput, txnDate } from "../lib/entries";
 import { exactRupees, parseAmount } from "../lib/format";
 import type { CategoryKind, CustomCategory, Transaction, UpcomingBill } from "../lib/types";
 import { AccountPicker, Chip, ErrorNote, Field, FormFooter, IconButton, MoneyInput, Segmented, Select, Sheet, TextInput, Toggle } from "./ui";
@@ -44,16 +46,7 @@ const DEFAULT_CATEGORY: Record<Exclude<EntryMode, "transfer">, string> = {
   emi: "Loan EMI",
 };
 
-const modeOf = (t: Transaction): EntryMode =>
-  t.type === "income"
-    ? "income"
-    : t.type === "transfer"
-    ? "transfer"
-    : t.type === "emi"
-    ? "emi"
-    : isInvestment(t)
-    ? "invest"
-    : "expense";
+const modeOf = (t: Transaction): EntryMode => entryMode(t);
 
 /** The add / edit entry form. Opened from anywhere through the store. */
 export default function EntryForm() {
@@ -120,6 +113,9 @@ function EntryFormBody({
   /** Invest entries: the holding the money went into ("" = none). */
   const [investmentId, setInvestmentId] = useState(edit?.investmentId ?? "");
   const [newLabel, setNewLabel] = useState("");
+  // The categories picked most show; the rest fold away behind More.
+  const history = useCategoryHistory();
+  const [allCategories, setAllCategories] = useState(false);
   /** A category being added right here: its icon and name. */
   const [newCategory, setNewCategory] = useState<{ emoji: string; name: string } | null>(null);
   const [error, setError] = useState("");
@@ -138,6 +134,8 @@ function EntryFormBody({
   const account = accounts.find((a) => a.id === accountId) ?? null;
   const toAccount = accounts.find((a) => a.id === toAccountId) ?? null;
   const categories = mode === "transfer" ? [] : categoriesFor(KIND[mode], custom);
+  const use = useMemo(() => (mode === "transfer" ? new Map() : categoryUse(history ?? [], mode)), [history, mode]);
+  const chips = categoryChips(categories, use, category, allCategories);
 
   const toggleLabel = (name: string) =>
     setChosenLabels((cur) => (cur.includes(name) ? cur.filter((l) => l !== name) : [...cur, name]));
@@ -315,7 +313,7 @@ function EntryFormBody({
       {mode !== "transfer" && (
         <Field label="Category">
           <div className="flex flex-wrap gap-2">
-            {categories.map((c) => (
+            {chips.chips.map((c) => (
               <button
                 key={c.name}
                 type="button"
@@ -330,7 +328,27 @@ function EntryFormBody({
                 {c.name}
               </button>
             ))}
-            {!newCategory && (
+            {chips.foldable && (
+              <button
+                type="button"
+                onClick={() => setAllCategories((v) => !v)}
+                aria-expanded={allCategories}
+                className="inline-flex h-9 items-center gap-1 rounded-full bg-surface-2 px-3 text-[13px] font-medium text-ink-2 transition-[background-color,color,transform] duration-150 hover:text-ink active:scale-[0.97]"
+              >
+                {allCategories ? (
+                  <>
+                    <ChevronUp className="h-4 w-4" />
+                    Fewer
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-4 w-4" />
+                    {chips.folded} more
+                  </>
+                )}
+              </button>
+            )}
+            {!newCategory && (!chips.foldable || allCategories) && (
               <button
                 type="button"
                 onClick={() => setNewCategory({ emoji: "", name: "" })}

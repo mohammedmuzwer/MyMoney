@@ -8,6 +8,7 @@ import { useAppStore } from "./store";
 import { isMetal, liveMetal, metalChanged, worldPrice, type Metal } from "./metals";
 import { syncMetalValue } from "./wealth";
 import { safeToSpend, type SafeToSpend } from "./safeToSpend";
+import { CATEGORY_LOOK_BACK_DAYS } from "./categoryUse";
 import type { Transaction } from "./types";
 
 /** Wallets being topped up right now, so one dip is handled once. */
@@ -206,6 +207,31 @@ export function useYearEntries(year: number): Transaction[] | null {
     [year],
   );
   return loaded?.year === year ? loaded.txns : null;
+}
+
+/** What the entry form last read for picking the most used categories, by day. */
+let categoryHistory: { day: string; txns: Transaction[] } | null = null;
+
+/**
+ * Entries from the last CATEGORY_LOOK_BACK_DAYS days, for showing the
+ * categories you pick most. Read once a day, not kept live: what's picked
+ * most hardly moves with one more entry, and opening the form stays quick.
+ * Null while loading.
+ */
+export function useCategoryHistory(): Transaction[] | null {
+  const day = toDateInput(new Date());
+  const [read, setRead] = useState(() => (categoryHistory?.day === day ? categoryHistory : null));
+  const fresh = read?.day === day;
+  useEffect(() => {
+    if (fresh) return;
+    const [y, m, d] = day.split("-").map(Number);
+    // Stops listening once it has them: the effect runs again with `fresh` set.
+    return subscribeEntriesSince(new Date(y, m - 1, d - CATEGORY_LOOK_BACK_DAYS), (txns) => {
+      categoryHistory = { day, txns };
+      setRead(categoryHistory);
+    });
+  }, [day, fresh]);
+  return fresh ? read.txns : null;
 }
 
 /**

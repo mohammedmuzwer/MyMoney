@@ -1,8 +1,10 @@
-import { ChevronLeft, ChevronRight, ArrowLeftRight } from "lucide-react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { ChevronLeft, ChevronRight, ArrowLeftRight, Pencil, Trash2 } from "lucide-react";
 import { useAppStore, isCurrentMonth } from "../lib/store";
 import { monthLabel, shortDate } from "../lib/format";
 import { dayLabel, isEditable, isIncome, isInvestment, isSpending, isWithdrawal, toDateInput, txnDate } from "../lib/entries";
 import { lookupCategory } from "../lib/categories";
+import { deleteEntry } from "../lib/transactions";
 import type { Transaction } from "../lib/types";
 import { CategoryIcon } from "./CategoryIcon";
 import { IconButton, Money } from "./ui";
@@ -98,15 +100,141 @@ export function EntryRow({ t, onOpen, showDate }: { t: Transaction; onOpen?: (t:
   );
 }
 
-/** Entries grouped by day, newest first. */
-export function EntryList({ entries, onOpen }: { entries: Transaction[]; onOpen?: (t: Transaction) => void }) {
+/** How far an entry slides left to show Edit and Delete. */
+const ACTIONS_PX = 148;
+/** The entry that's slid open, so opening another closes it: only one at a time. */
+let openRow: { token: object; close: () => void } | null = null;
+
+/**
+ * An entry you can slide left (on a phone) to show Edit and Delete behind it.
+ * Tapping it still opens it; tapping it while open just closes it.
+ */
+function SwipeRow({ t, onOpen }: { t: Transaction; onOpen: (t: Transaction) => void }) {
+  const [x, setX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  // Shut and settled: Edit and Delete are hidden, so their colour can't show at the row's rounded edges.
+  const [rest, setRest] = useState(true);
+  const drag = useRef<{ id: number; x0: number; y0: number; from: number; sideways: boolean | null } | null>(null);
+  // A slide ends in a click on the row; that click shouldn't open it.
+  const slid = useRef(false);
+
+  const me = useRef({});
+
+  const close = () => {
+    setX(0);
+    // Already shut, or no slide back (reduced motion): there's no transition to wait for.
+    if (x === 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) setRest(true);
+    if (openRow?.token === me.current) openRow = null;
+  };
+  const open = () => {
+    if (openRow && openRow.token !== me.current) openRow.close();
+    openRow = { token: me.current, close };
+    setRest(false);
+    setX(-ACTIONS_PX);
+  };
+  useEffect(() => {
+    const token = me.current;
+    return () => {
+      if (openRow?.token === token) openRow = null;
+    };
+  }, []);
+
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    slid.current = false;
+    if (e.pointerType !== "touch") return;
+    drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, from: x, sideways: null };
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x0;
+    const dy = e.clientY - d.y0;
+    if (d.sideways === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      d.sideways = Math.abs(dx) > Math.abs(dy);
+      if (!d.sideways) return;
+      // Keep getting the moves if the finger leaves the row (not possible for every pointer).
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* carry on without */
+      }
+      setDragging(true);
+      setRest(false);
+      slid.current = true;
+    }
+    if (!d.sideways) return;
+    // A little give past the buttons, none to the right.
+    setX(Math.max(-ACTIONS_PX - 28, Math.min(0, d.from + dx)));
+  };
+  const up = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d?.sideways) return;
+    setDragging(false);
+    if (d.from + (e.clientX - d.x0) < -ACTIONS_PX / 2) open();
+    else close();
+  };
+
+  const tap = (entry: Transaction) => {
+    if (slid.current) return void (slid.current = false);
+    if (x !== 0) return close();
+    onOpen(entry);
+  };
+  const remove = () => {
+    if (!window.confirm("Delete this entry? The amount goes back into the account.")) return;
+    close();
+    deleteEntry(t).then(
+      () => useAppStore.getState().showToast("Deleted"),
+      (err) => {
+        console.error("Delete entry failed", err);
+        window.alert("Couldn't delete. Try again.");
+      },
+    );
+  };
+
+  const action = "flex flex-1 flex-col items-center justify-center gap-1 text-[12px] font-semibold";
+  return (
+    // Rounded only while slid, so the dividers between entries stay straight.
+    <div className={cx("relative overflow-hidden", !rest && "rounded-2xl")} data-no-swipe>
+      <div className={cx("absolute inset-y-0 right-0 flex", rest && "invisible")} style={{ width: ACTIONS_PX }} inert={x === 0} aria-hidden={x === 0}>
+        <button type="button" onClick={() => { close(); onOpen(t); }} className={cx(action, "bg-surface-3 text-ink")}>
+          <Pencil className="h-[18px] w-[18px]" />
+          Edit
+        </button>
+        <button type="button" onClick={remove} className={cx(action, "bg-danger text-white")}>
+          <Trash2 className="h-[18px] w-[18px]" />
+          Delete
+        </button>
+      </div>
+      <div
+        className={cx("relative bg-surface", !dragging && "transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none")}
+        style={{ transform: x ? `translateX(${x}px)` : undefined, touchAction: "pan-y" }}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onTransitionEnd={() => x === 0 && setRest(true)}
+      >
+        <EntryRow t={t} onOpen={tap} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Entries grouped by day, newest first, each day with what it added up to.
+ * `sticky` keeps each day's heading at the top while you scroll its entries
+ * (under the slim bar on phones), and lets you slide an entry for Edit and Delete.
+ */
+export function EntryList({ entries, onOpen, sticky }: { entries: Transaction[]; onOpen?: (t: Transaction) => void; sticky?: boolean }) {
   const groups = new Map<string, Transaction[]>();
   for (const t of [...entries].sort((a, b) => txnDate(b).getTime() - txnDate(a).getTime())) {
     const key = toDateInput(txnDate(t));
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
   return (
-    <div className="flex flex-col gap-4">
+    <div className={cx("flex flex-col", sticky ? "gap-2" : "gap-4")}>
       {[...groups.entries()].map(([key, list]) => {
         const net = list.reduce((s, t) => {
           const { sign } = entryLook(t);
@@ -114,14 +242,21 @@ export function EntryList({ entries, onOpen }: { entries: Transaction[]; onOpen?
         }, 0);
         return (
           <div key={key}>
-            <div className="mb-1 flex items-center justify-between px-1 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-3">
+            <div
+              className={cx(
+                "flex items-center justify-between text-[11px] font-bold uppercase tracking-[0.08em] text-ink-3",
+                sticky
+                  ? "sticky top-[calc(env(safe-area-inset-top)+48px)] z-10 -mx-[18px] mb-0.5 bg-surface px-[22px] py-2 sm:-mx-6 sm:px-7 lg:top-0"
+                  : "mb-1 px-1",
+              )}
+            >
               <span>{dayLabel(txnDate(list[0]))}</span>
-              {net !== 0 && <Money value={net} sign="auto" tone="muted" className="text-[12px] font-semibold normal-case tracking-normal" />}
+              {net !== 0 && <Money value={Math.abs(net)} sign={net > 0 ? "+" : "−"} tone="muted" className="text-[12px] font-semibold normal-case tracking-normal" />}
             </div>
             <div className="divide-y divide-line">
-              {list.map((t) => (
-                <EntryRow key={t.id} t={t} onOpen={onOpen} />
-              ))}
+              {list.map((t) =>
+                sticky && onOpen && isEditable(t) ? <SwipeRow key={t.id} t={t} onOpen={onOpen} /> : <EntryRow key={t.id} t={t} onOpen={onOpen} />,
+              )}
             </div>
           </div>
         );

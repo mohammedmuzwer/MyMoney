@@ -116,8 +116,6 @@ export default function AppShell() {
   const { pathname } = useLocation();
   const onYear = pathname.startsWith("/year");
   const lit = (to: string, isActive: boolean) => isActive || (to === "/" && onYear);
-  // The lit tab, for the glass lozenge that slides between them.
-  const litTab = NAV.findIndex(({ to }) => (to === "/" ? pathname === "/" || onYear : pathname.startsWith(to)));
   useDailyPayments();
   useAutoPayments();
   useAutoTopUps();
@@ -174,31 +172,27 @@ export default function AppShell() {
         style={{ background: "linear-gradient(to top, color-mix(in srgb, var(--bg) 90%, transparent) 35%, transparent)" }}
       />
 
-      {/* Phone: the four tabs in a floating glass bar, and Add on its own beside it, under the thumb */}
+      {/*
+        Phone: the four tabs as round buttons in a floating glass bar. The lit
+        one opens into a pill with its name; the others stay icons. Add sits on
+        its own beside it, under the thumb.
+      */}
       <nav
         className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-[max(12px,calc(env(safe-area-inset-bottom)-8px))] lg:hidden"
         aria-label="Main"
       >
-        <div className="mx-auto flex max-w-md items-center gap-2.5">
-          <div className="dock pointer-events-auto relative grid h-[62px] flex-1 grid-cols-4 rounded-full p-1">
-            {litTab >= 0 && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/4)] transition-transform duration-500 ease-[cubic-bezier(0.34,1.36,0.64,1)] motion-reduce:transition-none"
-                style={{ transform: `translateX(${litTab * 100}%)` }}
-              >
-                <span className="block h-full w-full rounded-full bg-accent-bg" />
-              </span>
-            )}
+        <div className="mx-auto flex max-w-md items-center gap-2">
+          <div className="dock pointer-events-auto flex min-w-0 flex-1 items-center justify-between gap-1 rounded-full p-[5px]">
             {NAV.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.to === "/"}
+                aria-label={item.label}
                 className={({ isActive }) =>
                   cx(
-                    "relative flex flex-col items-center justify-center gap-[3px] rounded-full text-[10.5px] font-semibold tracking-[0.01em] transition-[color,transform] duration-200 active:scale-90",
-                    lit(item.to, isActive) ? "text-accent" : "text-ink-3",
+                    "flex h-11 min-w-11 basis-11 items-center overflow-hidden rounded-full bg-[var(--dock-bubble)] transition-[flex-grow,transform] duration-500 ease-[cubic-bezier(0.32,1.2,0.5,1)] active:scale-95 motion-reduce:transition-none",
+                    lit(item.to, isActive) ? "grow" : "grow-0",
                   )
                 }
               >
@@ -206,9 +200,24 @@ export default function AppShell() {
                   const on = lit(item.to, isActive);
                   return (
                     <>
-                      {/* A new icon when it lights, so its little bounce plays. */}
-                      <item.icon key={on ? "on" : "off"} className={cx("h-[22px] w-[22px]", on && "animate-tab-pop")} strokeWidth={on ? 2.3 : 1.85} />
-                      {item.short}
+                      <span
+                        className={cx(
+                          "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-300",
+                          on ? "bg-primary text-on-primary" : "text-ink-3",
+                        )}
+                      >
+                        {/* A new icon when it lights, so its little bounce plays. */}
+                        <item.icon key={on ? "on" : "off"} className={cx("h-5 w-5", on && "animate-tab-pop")} strokeWidth={on ? 2.3 : 1.9} />
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={cx(
+                          "min-w-0 truncate pl-2 pr-3 text-[13px] font-semibold text-ink transition-opacity motion-reduce:transition-none",
+                          on ? "opacity-100 delay-150 duration-300" : "opacity-0 duration-100",
+                        )}
+                      >
+                        {item.short}
+                      </span>
                     </>
                   );
                 }}
@@ -219,9 +228,9 @@ export default function AppShell() {
             type="button"
             aria-label="Add entry"
             onClick={() => openEntry()}
-            className="pointer-events-auto flex h-[62px] w-[62px] shrink-0 items-center justify-center rounded-full bg-primary text-on-primary shadow-[var(--add-shadow)] transition-transform duration-150 active:scale-90"
+            className="pointer-events-auto flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full bg-primary text-on-primary shadow-[var(--add-shadow)] transition-transform duration-150 active:scale-90"
           >
-            <Plus className="h-7 w-7" strokeWidth={2.4} />
+            <Plus className="h-6 w-6" strokeWidth={2.5} />
           </button>
         </div>
       </nav>

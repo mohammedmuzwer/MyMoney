@@ -15,6 +15,7 @@ import { budgetFor, daysLeftInMonth, spendingRows, type SpendingRow } from "../l
 import { BudgetSheet, type BudgetTarget } from "../components/BudgetSheet";
 import { MonthByMonth } from "../components/MonthByMonth";
 import { MoneyIn, SummaryCard } from "../components/SummaryCard";
+import { AskButton, AskSheet } from "../components/AskMoney";
 import { SafeToSpendHero } from "../components/SafeToSpend";
 import { MonthSlide } from "../components/MonthSlide";
 import { changeFrom, comparedSpending, comparisonFor, comparisonLabel, hasMoney, monthTotals } from "../lib/trendMath";
@@ -38,6 +39,7 @@ export default function MonthScreen() {
   const [addingAccount, setAddingAccount] = useState(false);
   const [checking, setChecking] = useState<Account | null>(null);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [asking, setAsking] = useState(false);
 
   const summary = useMemo(() => summarize(entries ?? []), [entries]);
   const past = usePastMonthsEntries(month.year, month.month, 5);
@@ -87,6 +89,7 @@ export default function MonthScreen() {
     <div>
       <header className="mb-4 flex items-center justify-between gap-3">
         <MonthSwitcher />
+        <AskButton onClick={() => setAsking(true)} compact={!isCurrentMonth(month)} />
       </header>
 
       <MonthSlide>
@@ -141,6 +144,7 @@ export default function MonthScreen() {
 
       <AccountSheet account={checking} onClose={() => setChecking(null)} onEdit={setEditingAccount} />
       <AccountForm open={!!editingAccount} onClose={() => setEditingAccount(null)} account={editingAccount} />
+      <AskSheet open={asking} onClose={() => setAsking(false)} />
     </div>
   );
 }

@@ -345,6 +345,21 @@ export const subscribeEntriesBetween = (start: Date, end: Date, cb: (t: Transact
   );
 };
 
+/** The entries dated from `start` up to (not including) `end`, read once, newest first: for answering a question. */
+export const readEntriesBetween = async (start: Date, end: Date): Promise<Transaction[]> => {
+  const user = auth.currentUser;
+  if (!user) return [];
+  const snap = await getDocs(
+    query(
+      collection(db, "users", user.uid, "transactions"),
+      where("date", ">=", start.toISOString()),
+      where("date", "<", end.toISOString()),
+      orderBy("date", "desc"),
+    ),
+  );
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() } as Transaction));
+};
+
 /**
  * Live list of every entry dated from `since` on, newest first: the last few
  * weeks, for a wallet's spending speed. Returns an unsubscribe function.

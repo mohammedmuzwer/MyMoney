@@ -5,6 +5,8 @@ import { Plus, X, LogOut, CalendarClock, Tag, Briefcase, Monitor, Sun, Moon } fr
 import { auth, googleProvider, signOutUser } from "../lib/firebase";
 import { useAppStore } from "../lib/store";
 import { DEFAULT_CATEGORIES, SWATCHES } from "../lib/categories";
+import { categoryInk } from "../lib/categoryIcons";
+import { CategoryGlyph } from "../components/CategoryIcon";
 import { addCategory, addLabel, countLabelUses, deleteCategory, deleteLabel, updateLabel } from "../lib/labels";
 import { ordinal, rupees, shortDate } from "../lib/format";
 import { cycleDays, monthlyEquivalent, nextCycleDate } from "../lib/bills";
@@ -336,13 +338,13 @@ function CategoriesSection() {
       <div className="flex flex-wrap gap-2">
         {DEFAULT_CATEGORIES[kind].map((c) => (
           <span key={c.name} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[13px] text-ink-2">
-            <span aria-hidden="true">{c.emoji}</span>
+            <CategoryGlyph name={c.name} emoji={c.emoji} size={14} style={{ color: categoryInk(c.color) }} />
             {c.name}
           </span>
         ))}
         {mine.map((c) => (
           <span key={c.id} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line pl-3 pr-1 text-[13px] text-ink">
-            <span aria-hidden="true">{c.emoji}</span>
+            <CategoryGlyph name={c.name} emoji={c.emoji} size={14} style={{ color: categoryInk(c.color) }} />
             {c.name}
             <button type="button" aria-label={`Remove ${c.name}`} onClick={() => remove(c.id, c.name)} className="rounded-full p-1 text-ink-3 hover:bg-surface-2 hover:text-ink">
               <X className="h-3.5 w-3.5" />

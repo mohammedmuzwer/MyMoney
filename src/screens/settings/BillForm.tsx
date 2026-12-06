@@ -156,7 +156,7 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
               <Select id="bill-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
                 {billCategories.map((c) => (
                   <option key={c.name} value={c.name}>
-                    {c.emoji} {c.name}
+                    {c.name}
                   </option>
                 ))}
               </Select>

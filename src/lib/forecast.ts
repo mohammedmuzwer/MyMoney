@@ -12,6 +12,8 @@ export type ForecastLine = {
   amount: number;
   /** Day of the month it's due or comes in. */
   day: number;
+  /** A bill's category, for its icon. */
+  category?: string;
   emoji?: string;
   /** A daily payment, added up over the month. */
   daily?: boolean;
@@ -117,6 +119,7 @@ export function forecastMonths({
         name: d.bill.name,
         amount: round2(pay),
         day: d.due.getDate(),
+        category: d.bill.category,
         emoji: d.bill.categoryEmoji,
         daily: d.bill.frequency === "daily" || undefined,
         account: d.bill.accountName || undefined,
@@ -173,6 +176,7 @@ export function forecastMonths({
         name: item.bill.name,
         amount,
         day: item.due.getDate(),
+        category: item.bill.category,
         emoji: item.bill.categoryEmoji,
         daily: item.bill.frequency === "daily" || undefined,
         account: item.bill.accountName || undefined,

@@ -7,6 +7,9 @@ import type { SafeToSpend } from "../lib/safeToSpend";
 import { exactRupees, parseAmount, pct, rupees, shortDate } from "../lib/format";
 import type { MonthSummary } from "../lib/entries";
 import { IncomeForm } from "../screens/settings/IncomeForm";
+import { lookupCategory } from "../lib/categories";
+import { categoryInk } from "../lib/categoryIcons";
+import { CategoryGlyph } from "./CategoryIcon";
 import { Button, Field, Money, MoneyInput, Sheet, Skeleton } from "./ui";
 import { cx } from "./styles";
 
@@ -188,7 +191,7 @@ function PlanSheet({ s, open, onClose }: { s: SafeToSpend; open: boolean; onClos
             <ul className="mb-2 flex flex-col gap-1 rounded-2xl bg-surface-2 px-3 py-2 text-[14px]">
               {s.dues.map((d) => (
                 <li key={`${d.billId}-${d.due.getTime()}`} className="flex items-center gap-2 py-1">
-                  <span aria-hidden="true">{d.emoji}</span>
+                  <CategoryGlyph name={d.category} emoji={d.emoji} size={15} style={{ color: categoryInk(lookupCategory("bill", d.category).color) }} />
                   <span className="min-w-0 flex-1 truncate text-ink">{d.name}</span>
                   <span className={cx("shrink-0 text-[12px]", d.overdue ? "font-semibold text-warning" : "text-ink-3")}>
                     {d.overdue ? "overdue" : shortDate(d.due)}

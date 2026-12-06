@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft, CalendarRange, ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
 import { useAppStore } from "../lib/store";
 import { useYearEntries } from "../lib/hooks";
 import { startMonth, yearReview, type YearReview } from "../lib/yearMath";
@@ -12,6 +12,7 @@ import { pct, rupees, shortDate } from "../lib/format";
 import { MonthByMonth } from "../components/MonthByMonth";
 import { MoneyIn, SummaryCard } from "../components/SummaryCard";
 import { EntryRow } from "../components/entries";
+import { CategoryIcon } from "../components/CategoryIcon";
 import { Card, CardHeader, EmptyState, IconButton, Money, ScreenSkeleton } from "../components/ui";
 
 /** The earliest year the switcher goes back to. */
@@ -159,19 +160,19 @@ function YearSpending({ review }: { review: YearReview }) {
   const rest = review.spentBy.slice(TOP_CATEGORIES).reduce((s, r) => s + r.amount, 0);
   const max = Math.max(...rows.map((r) => r.amount), rest, 1);
   const bar = (name: string, emoji: string, amount: number, color: string) => (
-    <li key={name} className="py-1.5">
-      <div className="mb-1 flex items-center justify-between gap-2 text-sm">
-        <span className="flex min-w-0 items-center gap-2">
-          <span aria-hidden="true">{emoji}</span>
-          <span className="truncate text-ink">{name}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-2">
-          <span className="text-[12px] text-ink-3">{pct(amount, review.spent) || "<1"}%</span>
-          <Money value={amount} className="font-medium" />
-        </span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-        <div className="animate-grow-x h-full rounded-full" style={{ width: `${(amount / max) * 100}%`, background: color }} />
+    <li key={name} className="flex items-center gap-3 py-1.5">
+      <CategoryIcon name={name} emoji={emoji} color={color} icon={name === "Everything else" ? Ellipsis : undefined} size="md" />
+      <div className="min-w-0 flex-1">
+        <div className="mb-1 flex items-center justify-between gap-2 text-sm">
+          <span className="min-w-0 truncate text-ink">{name}</span>
+          <span className="flex shrink-0 items-center gap-2">
+            <span className="text-[12px] text-ink-3">{pct(amount, review.spent) || "<1"}%</span>
+            <Money value={amount} className="font-medium" />
+          </span>
+        </div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+          <div className="animate-grow-x h-full rounded-full" style={{ width: `${(amount / max) * 100}%`, background: color }} />
+        </div>
       </div>
     </li>
   );

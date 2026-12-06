@@ -22,6 +22,7 @@ import { cardLimitLeft, netWorthParts } from "../lib/wealth";
 import { compactRupees, exactRupees, monthLabel, ordinal, pct, rupees, shortDate } from "../lib/format";
 import { MonthSwitcher, EntryList } from "../components/entries";
 import { AccountForm } from "./settings/AccountForm";
+import { CategoryIcon } from "../components/CategoryIcon";
 import { AccountPicker, Button, Card, CardHeader, EmptyState, Money, ScreenSkeleton, Segmented, Sheet, SkeletonBars, SkeletonRows } from "../components/ui";
 import { cx } from "../components/styles";
 
@@ -404,40 +405,40 @@ function SpendingItem({
           (change ? `, ${rupees(Math.abs(change))} ${change > 0 ? "more" : "less"} than ${compareLabel}` : "") +
           (line ? ". Change the budget" : ". Set a budget")
         }
-        className="block w-full rounded-xl px-2 py-1.5 text-left transition-[background-color,transform] duration-150 hover:bg-surface-2 active:scale-[0.985] active:bg-surface-2"
+        className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-[background-color,transform] duration-150 hover:bg-surface-2 active:scale-[0.985] active:bg-surface-2"
       >
-        <span className="mb-1 flex items-center justify-between gap-2 text-sm">
-          <span className="flex min-w-0 items-center gap-2">
-            <span aria-hidden="true">{look.emoji}</span>
-            <span className="truncate text-ink">{row.name}</span>
+        <CategoryIcon {...look} size="md" />
+        <span className="min-w-0 flex-1">
+          <span className="mb-1 flex items-center justify-between gap-2 text-sm">
+            <span className="min-w-0 truncate text-ink">{row.name}</span>
+            <span className="flex items-center gap-2">
+              {change !== 0 && (
+                <span className="flex items-center text-[12px] font-medium text-ink-2" aria-hidden="true">
+                  {change > 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+                  {compactRupees(Math.round(Math.abs(change)))}
+                </span>
+              )}
+              {!line && <span className="text-[12px] text-ink-3">{pct(row.amount, total)}%</span>}
+              <Money value={row.amount} className="font-medium" />
+            </span>
           </span>
-          <span className="flex items-center gap-2">
-            {change !== 0 && (
-              <span className="flex items-center text-[12px] font-medium text-ink-2" aria-hidden="true">
-                {change > 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
-                {compactRupees(Math.round(Math.abs(change)))}
-              </span>
-            )}
-            {!line && <span className="text-[12px] text-ink-3">{pct(row.amount, total)}%</span>}
-            <Money value={row.amount} className="font-medium" />
+          <span className="block h-1.5 overflow-hidden rounded-full bg-surface-2">
+            <span
+              className={cx("animate-grow-x block h-full rounded-full", line?.status === "over" && "bg-danger", line?.status === "near" && "bg-warning")}
+              style={{ width: `${width}%`, background: !line || line.status === "ok" ? look.color : undefined }}
+            />
           </span>
+          {status && (
+            <span
+              className={cx(
+                "mt-1 block text-[12px]",
+                line?.status === "over" ? "font-semibold text-danger" : line?.status === "near" ? "font-semibold text-warning" : "text-ink-3",
+              )}
+            >
+              {status}
+            </span>
+          )}
         </span>
-        <span className="block h-1.5 overflow-hidden rounded-full bg-surface-2">
-          <span
-            className={cx("animate-grow-x block h-full rounded-full", line?.status === "over" && "bg-danger", line?.status === "near" && "bg-warning")}
-            style={{ width: `${width}%`, background: !line || line.status === "ok" ? look.color : undefined }}
-          />
-        </span>
-        {status && (
-          <span
-            className={cx(
-              "mt-1 block text-[12px]",
-              line?.status === "over" ? "font-semibold text-danger" : line?.status === "near" ? "font-semibold text-warning" : "text-ink-3",
-            )}
-          >
-            {status}
-          </span>
-        )}
       </button>
     </li>
   );

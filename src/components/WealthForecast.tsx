@@ -5,9 +5,12 @@ import { useAppStore } from "../lib/store";
 import { useLoanPayments, useMonthEntries } from "../lib/hooks";
 import { forecastMonths } from "../lib/forecast";
 import { GROWTH, PRICE_RISE, inTodaysMoney, wealthForecast, type WealthForecast as Result, type WealthPoint } from "../lib/wealthForecast";
-import { INVESTMENT_TYPES, isSip, monthOf, sipEndDate } from "../lib/wealthMath";
+import { isSip, monthOf, sipEndDate } from "../lib/wealthMath";
 import { compactRupees, monthLabel, rupees } from "../lib/format";
 import type { Investment } from "../lib/types";
+import { lookupCategory } from "../lib/categories";
+import { categoryInk, INVESTMENT_CATEGORY } from "../lib/categoryIcons";
+import { CategoryGlyph } from "./CategoryIcon";
 import { Card, CardHeader, EmptyState, Money, Segmented, Skeleton } from "./ui";
 import { cx } from "./styles";
 import { smoothPath } from "./chartPath";
@@ -334,7 +337,6 @@ const KIND: Record<Investment["type"], string> = {
   fd: "FD / RD",
   other: "Other",
 };
-const emojiOf = (t: Investment["type"]) => INVESTMENT_TYPES.find((i) => i.value === t)?.emoji ?? "•";
 const pctText = (r: number) => `${+(r * 100).toFixed(1)}%`;
 
 function Assumptions({ result, investments }: { result: Result; investments: Investment[] }) {
@@ -369,7 +371,13 @@ function Assumptions({ result, investments }: { result: Result; investments: Inv
               <li key={m.type} className="flex items-center gap-3 py-2">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium text-ink">
-                    {emojiOf(m.type)} {KIND[m.type]}
+                    <CategoryGlyph
+                      name={INVESTMENT_CATEGORY[m.type]}
+                      size={14}
+                      className="mr-1.5 inline-block align-[-2px]"
+                      style={{ color: categoryInk(lookupCategory("invest", INVESTMENT_CATEGORY[m.type]).color) }}
+                    />
+                    {KIND[m.type]}
                   </span>
                   <span className="block text-[12px] text-ink-3">
                     {pctText(GROWTH[m.type].mid)} a year (slow {pctText(GROWTH[m.type].low)}, strong {pctText(GROWTH[m.type].high)})

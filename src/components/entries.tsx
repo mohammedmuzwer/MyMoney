@@ -4,6 +4,7 @@ import { monthLabel, shortDate } from "../lib/format";
 import { dayLabel, isEditable, isIncome, isInvestment, isSpending, isWithdrawal, toDateInput, txnDate } from "../lib/entries";
 import { lookupCategory } from "../lib/categories";
 import type { Transaction } from "../lib/types";
+import { CategoryIcon } from "./CategoryIcon";
 import { IconButton, Money } from "./ui";
 import { cx, type Tone } from "./styles";
 
@@ -78,13 +79,13 @@ export function EntryRow({ t, onOpen, showDate }: { t: Transaction; onOpen?: (t:
         editable && "rounded-2xl transition-[background-color,transform] duration-150 hover:bg-surface-2 active:scale-[0.985] active:bg-surface-2",
       )}
     >
-      <span
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-[18px]"
-        style={{ background: isTransfer ? "var(--surface-2)" : `${cat.color}1f` }}
-        aria-hidden="true"
-      >
-        {isTransfer ? <ArrowLeftRight className="h-4 w-4 text-ink-2" /> : cat.emoji}
-      </span>
+      {isTransfer ? (
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-surface-2" aria-hidden="true">
+          <ArrowLeftRight className="h-[18px] w-[18px] text-ink-2" />
+        </span>
+      ) : (
+        <CategoryIcon name={cat.name} emoji={cat.emoji} color={cat.color} size="xl" />
+      )}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] font-medium text-ink">{title}</span>
         <span className="block truncate text-[13px] text-ink-3">

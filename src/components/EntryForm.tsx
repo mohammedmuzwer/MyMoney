@@ -12,6 +12,8 @@ import { canonicalCategory, categoriesFor, lookupCategory, SWATCHES } from "../l
 import { dateInputToISO, toDateInput, txnDate } from "../lib/entries";
 import { exactRupees, parseAmount } from "../lib/format";
 import type { CategoryKind, CustomCategory, Transaction, UpcomingBill } from "../lib/types";
+import { CategoryGlyph } from "./CategoryIcon";
+import { categoryInk } from "../lib/categoryIcons";
 import { AccountPicker, Chip, ErrorNote, Field, FormFooter, IconButton, MoneyInput, Segmented, Select, Sheet, TextInput, Toggle } from "./ui";
 import { INVESTMENT_CATEGORY, cardLimitLeft } from "../lib/wealthMath";
 import { cx } from "./styles";
@@ -324,7 +326,7 @@ function EntryFormBody({
                   c.name === category ? "border-primary bg-primary text-on-primary" : "border-line text-ink-2 hover:border-line-strong hover:text-ink",
                 )}
               >
-                <span aria-hidden="true">{c.emoji}</span>
+                <CategoryGlyph name={c.name} emoji={c.emoji} size={15} style={c.name === category ? undefined : { color: categoryInk(c.color) }} />
                 {c.name}
               </button>
             ))}

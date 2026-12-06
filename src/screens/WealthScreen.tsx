@@ -22,6 +22,9 @@ import { AccountSheet } from "../components/AccountSheet";
 import { WealthForecast } from "../components/WealthForecast";
 import { ACCOUNT_TYPE_LABEL } from "../lib/format";
 import { GoalForm, InsuranceForm, InvestmentForm, LoanForm } from "./wealth/forms";
+import { CategoryIcon } from "../components/CategoryIcon";
+import { lookupCategory } from "../lib/categories";
+import { INVESTMENT_CATEGORY } from "../lib/categoryIcons";
 import { Button, Card, CardHeader, Chip, EmptyState, IconButton, Money, PageHeader, ProgressBar, ScreenSkeleton } from "../components/ui";
 import { cx } from "../components/styles";
 
@@ -255,9 +258,7 @@ function InvestmentsCard({ investments, onEdit }: { investments: Investment[]; o
                     onClick={() => setTab(g.type.value)}
                     className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-left hover:bg-surface-2"
                   >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-invest-bg text-[17px]" aria-hidden="true">
-                      {g.type.emoji}
-                    </span>
+                    <CategoryIcon {...lookupCategory("invest", INVESTMENT_CATEGORY[g.type.value])} size="lg" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-medium text-ink">{g.type.label}</span>
                       <span className="block truncate text-[13px] text-ink-3">
@@ -301,9 +302,7 @@ function InvestmentRows({
               return (
                 <li key={inv.id} className="flex items-center gap-1">
                   <button type="button" onClick={() => onEdit(inv)} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1 py-2.5 text-left hover:bg-surface-2">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-invest-bg text-[17px]" aria-hidden="true">
-                      {type?.emoji ?? "•"}
-                    </span>
+                    <CategoryIcon {...lookupCategory("invest", INVESTMENT_CATEGORY[type?.value ?? "other"])} size="lg" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-medium text-ink">{inv.name}</span>
                       <span className="block truncate text-[13px] text-ink-3">
@@ -426,7 +425,13 @@ function GoalsCard({ goals, onEdit }: { goals: Goal[]; onEdit: (g: Goal | null) 
         <ul className="divide-y divide-line">
           {goals.map((g) => (
             <Row key={g.id} onClick={() => onEdit(g)}>
-              <span className="text-xl" aria-hidden="true">{g.emoji || "🎯"}</span>
+              <CategoryIcon
+                name=""
+                emoji={g.emoji && g.emoji !== "🎯" ? g.emoji : undefined}
+                icon={g.emoji && g.emoji !== "🎯" ? undefined : Target}
+                color="var(--invest)"
+                size="lg"
+              />
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-2">
                   <span className="truncate text-[15px] font-medium text-ink">{g.name}</span>

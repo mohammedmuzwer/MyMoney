@@ -19,6 +19,8 @@ import { isIncome, isSpending, txnDate } from "./entries";
 export type DueBeforePay = {
   billId: string;
   name: string;
+  /** The bill's category, for its icon. */
+  category: string;
   emoji: string;
   amount: number;
   due: Date;
@@ -127,6 +129,7 @@ function duesUntil(bills: UpcomingBill[], entries: Transaction[], until: Date, n
       out.push({
         billId: d.bill.id,
         name: d.bill.name,
+        category: d.bill.category,
         emoji: d.bill.categoryEmoji,
         amount: round2(amount),
         due,

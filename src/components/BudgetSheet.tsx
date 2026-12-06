@@ -68,7 +68,7 @@ function BudgetBody({
           <Select id="budget-category" value={category} onChange={(e) => setCategory(e.target.value)}>
             {choices.map((c) => (
               <option key={c.name} value={c.name}>
-                {c.emoji} {c.name}
+                {c.name}
               </option>
             ))}
           </Select>

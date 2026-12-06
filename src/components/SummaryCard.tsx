@@ -3,6 +3,7 @@ import { useAppStore } from "../lib/store";
 import { lookupCategory } from "../lib/categories";
 import { pct, rupees } from "../lib/format";
 import type { MonthSummary } from "../lib/entries";
+import { CategoryIcon } from "./CategoryIcon";
 import { Card, CardHeader, Money, SkeletonBars } from "./ui";
 import { cx } from "./styles";
 
@@ -114,8 +115,8 @@ function BreakdownList({
         <ul className="divide-y divide-line">
           {rows.map((r) => (
             <li key={r.name} className="flex items-center justify-between py-2 text-sm">
-              <span className="flex items-center gap-2 text-ink">
-                <span aria-hidden="true">{lookupCategory(kind, r.name, custom).emoji}</span>
+              <span className="flex items-center gap-2.5 text-ink">
+                <CategoryIcon {...lookupCategory(kind, r.name, custom)} size="sm" />
                 {r.name}
               </span>
               <Money value={r.amount} tone={tone} className="font-medium" />

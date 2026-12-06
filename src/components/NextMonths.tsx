@@ -1,6 +1,9 @@
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Link } from "react-router-dom";
-import { ChevronDown, TrendingUp, TrendingDown, AlertTriangle } from "lucide-react";
+import { ChevronDown, TrendingUp, TrendingDown, AlertTriangle, Repeat } from "lucide-react";
+import { lookupCategory } from "../lib/categories";
+import { categoryInk } from "../lib/categoryIcons";
+import { CategoryGlyph } from "./CategoryIcon";
 import { useAppStore } from "../lib/store";
 import { useLoanPayments, useTopUpOutlooks } from "../lib/hooks";
 import { chancePercent, type TopUpOutlook } from "../lib/topUp";
@@ -411,7 +414,6 @@ const topUpMove = (o: TopUpOutlook): Move => {
     name: `${o.wallet.name} tops up`,
     amount: o.rule.amount,
     day: (o.reachesLine ?? new Date(now.getFullYear(), now.getMonth() + 1, 0)).getDate(),
-    emoji: "🔁",
     sub: `${chancePercent(o.chance)}% chance · from ${o.from.name} · total stays the same`,
   };
 };
@@ -486,7 +488,16 @@ function Steps({
                 <span className="min-w-0 flex-1">
                   {/* A top-up wraps instead of cutting off: the chance and "total stays the same" matter. */}
                   <span className={cx("block text-[14px] font-medium text-ink", s.sign === 0 ? "leading-snug" : "truncate")}>
-                    {s.emoji ? `${s.emoji} ` : ""}
+                    {(s.sign === 0 || s.category) && (
+                      <CategoryGlyph
+                        name={s.category ?? ""}
+                        emoji={s.emoji}
+                        icon={s.sign === 0 ? Repeat : undefined}
+                        size={14}
+                        className="mr-1.5 inline-block align-[-2px]"
+                        style={{ color: s.category ? categoryInk(lookupCategory("bill", s.category).color) : "var(--text-3)" }}
+                      />
+                    )}
                     {s.name}
                   </span>
                   <span className={cx("block text-[12px]", s.sign === 0 ? "leading-snug" : "truncate", s.overdue ? "text-warning" : "text-ink-3")}>

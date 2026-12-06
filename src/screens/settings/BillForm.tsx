@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useAppStore } from "../../lib/store";
 import { addUpcomingBill, deleteUpcomingBill, updateUpcomingBill } from "../../lib/transactions";
 import { canonicalCategory, categoriesFor, lookupCategory } from "../../lib/categories";
-import { DEFAULT_EVERY_DAYS, nextCycleDate } from "../../lib/bills";
+import { DEFAULT_EVERY_DAYS, nextCycleDate, onceDue } from "../../lib/bills";
 import { dateInputToISO, toDateInput } from "../../lib/entries";
 import { parseAmount, shortDate } from "../../lib/format";
 import type { UpcomingBill } from "../../lib/types";
@@ -45,6 +45,8 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
   const storedLastPaid = bill?.lastPaidDate ? toDateInput(new Date(bill.lastPaidDate)) : "";
   const [lastPaid, setLastPaid] = useState(storedLastPaid || toDateInput(new Date()));
   const [autoPay, setAutoPay] = useState(bill?.autoPay ?? false);
+  // A one-time payment's day: its own, else today.
+  const [onceDate, setOnceDate] = useState(() => toDateInput((bill && onceDue(bill)) || new Date()));
   const days = Number(everyDays);
   const nextDue =
     frequency === "days" && Number.isInteger(days) && days >= 1 && lastPaid
@@ -68,6 +70,7 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
     if (frequency === "days" && !(Number.isInteger(days) && days >= 1 && days <= 366))
       return setError("Enter how many days apart it repeats, like 90.");
     if (autoPay && frequency !== "daily" && !account) return setError("Pick the account it's paid from, so it can pay itself.");
+    if (frequency === "once" && !onceDate) return setError("Pick the day it's due.");
     // Turning auto-pay on counts from today: earlier due dates stay as they are.
     const autoFields =
       frequency === "daily"
@@ -87,8 +90,9 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
       category: finalCategory,
       categoryEmoji: look.emoji,
       categoryColor: look.color,
-      dueDay: Number(dueDay),
+      dueDay: frequency === "once" ? Number(onceDate.split("-")[2]) : Number(dueDay),
       frequency,
+      ...(frequency === "once" ? { startDate: dateInputToISO(onceDate) } : {}),
       type: kind,
       accountId: account?.id ?? "",
       accountName: account?.name ?? "",
@@ -165,7 +169,12 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
         </>
       )}
       <div className="grid gap-x-3 sm:grid-cols-2">
-        {frequency !== "daily" && frequency !== "days" && (
+        {frequency === "once" && (
+          <Field label="Due on" htmlFor="bill-once">
+            <TextInput id="bill-once" type="date" value={onceDate} onChange={(e) => e.target.value && setOnceDate(e.target.value)} />
+          </Field>
+        )}
+        {frequency !== "daily" && frequency !== "days" && frequency !== "once" && (
         <Field label="Due on" htmlFor="bill-due">
           <Select id="bill-due" value={dueDay} onChange={(e) => setDueDay(e.target.value)}>
             {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
@@ -195,6 +204,7 @@ function BillBody({ bill, onDone }: { bill: UpcomingBill | null; onDone: () => v
             <option value="quarterly">Every 3 months</option>
             <option value="yearly">Every year</option>
             <option value="days">Every few days</option>
+            <option value="once">Just once</option>
           </Select>
         </Field>
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { addDoc, collection } from "firebase/firestore";
-import { ChevronDown, ChevronUp, History, Plus, Sparkles, X } from "lucide-react";
+import { CalendarClock, ChevronDown, ChevronUp, History, Plus, Sparkles, X } from "lucide-react";
 import { db, auth } from "../lib/firebase";
 import { useAppStore, defaultAccount, spendingAccount, type EntryMode, type EntryPreset } from "../lib/store";
 import { createEntry, deleteEntry, updateEntry, addUpcomingBill, inBackground, type EntryInput } from "../lib/transactions";
@@ -11,7 +11,7 @@ import { clearDraft, draftWorthKeeping, readDraft, writeDraft, type EntryDraft }
 import { DEFAULT_EVERY_DAYS, recurringFromEntry } from "../lib/bills";
 import { canonicalCategory, categoriesFor, lookupCategory, SWATCHES } from "../lib/categories";
 import { dateInputToISO, toDateInput, txnDate } from "../lib/entries";
-import { exactRupees, parseAmount } from "../lib/format";
+import { exactRupees, parseAmount, shortDate } from "../lib/format";
 import type { CategoryKind, CustomCategory, Transaction, UpcomingBill } from "../lib/types";
 import { CategoryGlyph } from "./CategoryIcon";
 import { categoryInk } from "../lib/categoryIcons";
@@ -26,6 +26,13 @@ const MODES: { value: EntryMode; label: string }[] = [
   { value: "emi", label: "EMI / bill" },
   { value: "transfer", label: "Transfer" },
 ];
+
+/** Where an entry dated ahead waits: Due "this month", "for March", "for January 2027". */
+const dueWhen = (date: string, now = new Date()) => {
+  const [y, m] = date.split("-").map(Number);
+  if (y === now.getFullYear() && m - 1 === now.getMonth()) return "this month";
+  return `for ${new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "long", ...(y !== now.getFullYear() ? { year: "numeric" } : {}) })}`;
+};
 
 /** How often a repeating entry comes round again. */
 const REPEATS: { value: UpcomingBill["frequency"]; label: string }[] = [
@@ -282,6 +289,12 @@ function EntryFormBody({
     setNewCategory(null);
   };
 
+  // A new expense, EMI or investment dated after today isn't logged yet: it
+  // waits under Due until it's marked paid (repeating ones start that day).
+  const today = toDateInput(new Date());
+  const canSchedule = !edit && (mode === "expense" || mode === "emi" || mode === "invest");
+  const later = canSchedule && date > today;
+
   const build = (): EntryInput | string => {
     const value = parseAmount(amount);
     if (!Number.isFinite(value) || value <= 0) return "Enter an amount above ₹0.";
@@ -339,7 +352,9 @@ function EntryFormBody({
     const days = Number(everyDays);
     if (repeat && repeatEvery === "days" && !(Number.isInteger(days) && days >= 1 && days <= 366))
       return setError("Enter how many days apart it repeats, like 90.");
-    const outflow = entry.type !== "income";
+    if (date > today && !canSchedule) return setError("Pick today or an earlier date.");
+    // Nothing leaves the account until it's paid, so there's no balance to check yet.
+    const outflow = entry.type !== "income" && !later;
     if (
       !edit &&
       outflow &&
@@ -365,6 +380,10 @@ function EntryFormBody({
     try {
       if (edit) {
         await updateEntry(edit, entry);
+      } else if (later) {
+        await addUpcomingBill(
+          recurringFromEntry(entry, repeat ? { frequency: repeatEvery, everyDays: days, autoPay } : { frequency: "once" }),
+        );
       } else {
         await createEntry(entry);
         if (repeat && entry.type !== "transfer" && entry.type !== "income") {
@@ -375,7 +394,7 @@ function EntryFormBody({
         finished.current = true;
         clearDraft();
       }
-      useAppStore.getState().showToast(edit ? "Changes saved" : "Saved");
+      useAppStore.getState().showToast(edit ? "Changes saved" : later ? `Added to Due ${dueWhen(date)}` : "Saved");
       onDone();
     } catch (e) {
       console.error("Save entry failed", e);
@@ -554,7 +573,7 @@ function EntryFormBody({
 
       <div className="grid gap-x-3 sm:grid-cols-2">
         <Field label="Date" htmlFor="entry-date">
-          <TextInput id="entry-date" type="date" value={date} max={toDateInput(new Date())} onChange={(e) => e.target.value && setDate(e.target.value)} />
+          <TextInput id="entry-date" type="date" value={date} max={canSchedule ? undefined : today} onChange={(e) => e.target.value && setDate(e.target.value)} />
         </Field>
         <Field label="Note" htmlFor="entry-note">
           <TextInput id="entry-note" value={note} onChange={(e) => changeNote(e.target.value)} placeholder={mode === "income" ? "November salary" : "Lunch with team"} />
@@ -568,6 +587,24 @@ function EntryFormBody({
           )}
         </Field>
       </div>
+      {later && (
+        <div className="animate-fade -mt-1 mb-4 flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2.5 text-[13px] leading-snug text-ink-2">
+          <CalendarClock className="mt-px h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+          <span>
+            {repeat ? (
+              autoPay ? (
+                <>Starts {shortDate(new Date(dateInputToISO(date)))}, then pays itself on each due date.</>
+              ) : (
+                <>Starts {shortDate(new Date(dateInputToISO(date)))}. Each one waits under Due until you mark it paid.</>
+              )
+            ) : (
+              <>
+                Not logged yet. It waits in <span className="font-semibold text-ink">Due {dueWhen(date)}</span> until you tap Mark paid.
+              </>
+            )}
+          </span>
+        </div>
+      )}
 
       {mode === "expense" && (
         <Field label="Type" hint="Fixed costs repeat every month, like rent. Variable ones change.">
@@ -649,7 +686,7 @@ function EntryFormBody({
       {/* Pinned to the sheet's very bottom edge (the negative offset cancels the
           sheet's bottom padding) so fields never show underneath the Save button. */}
       <div className="sticky -bottom-5 -mx-5 -mb-5 border-t border-line bg-surface px-5 pb-5 pt-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6">
-        <FormFooter onSave={save} saving={saving} saveLabel={edit ? "Save changes" : "Save entry"} onDelete={edit ? remove : undefined} />
+        <FormFooter onSave={save} saving={saving} saveLabel={edit ? "Save changes" : later ? "Add to Due" : "Save entry"} onDelete={edit ? remove : undefined} />
       </div>
     </div>
   );

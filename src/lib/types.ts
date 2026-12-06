@@ -147,8 +147,15 @@ export interface UpcomingBill {
    * "daily": `amount` is taken every day (e.g. a daily gold SIP).
    * "days": every `everyDays` days, counted from the last payment (e.g. a
    * 90-day phone plan).
+   * "once": a single payment due on `startDate` (an entry dated ahead). It
+   * stays due, month after month, until it's marked paid.
    */
-  frequency: "daily" | "monthly" | "quarterly" | "yearly" | "days";
+  frequency: "once" | "daily" | "monthly" | "quarterly" | "yearly" | "days";
+  /**
+   * The first due date: nothing is due before it. Set when an entry is saved
+   * with a date still to come; a one-time payment is due on it.
+   */
+  startDate?: string;
   /** For "days": how many days apart the payments are. */
   everyDays?: number;
   /**
@@ -162,6 +169,10 @@ export interface UpcomingBill {
   lastPaidDate?: string;
   /** The last payment's date: nothing is due after its month (a 5-year premium term). */
   endDate?: string;
+  /** Made from an entry: its labels, Fixed / Variable and holding, for the entries paying it. */
+  labels?: string[];
+  expenseType?: "fixed" | "variable";
+  investmentId?: string;
   /** Set when this bill mirrors a Wealth investment (e.g. a SIP). When the
    * investment is deleted we cascade-delete the matching bill. */
   linkedInvestmentId?: string;

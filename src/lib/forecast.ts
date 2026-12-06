@@ -124,7 +124,7 @@ export function forecastMonths({
         daily: d.bill.frequency === "daily" || undefined,
         account: d.bill.accountName || undefined,
         overdue: d.overdue || undefined,
-        investmentId: d.bill.linkedInvestmentId || undefined,
+        investmentId: d.bill.linkedInvestmentId || d.bill.investmentId || undefined,
       });
     }
   }
@@ -180,7 +180,7 @@ export function forecastMonths({
         emoji: item.bill.categoryEmoji,
         daily: item.bill.frequency === "daily" || undefined,
         account: item.bill.accountName || undefined,
-        investmentId: item.bill.linkedInvestmentId || undefined,
+        investmentId: item.bill.linkedInvestmentId || item.bill.investmentId || undefined,
       });
     }
     payments.sort((a, b) => a.day - b.day || b.amount - a.amount);

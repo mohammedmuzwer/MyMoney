@@ -513,11 +513,13 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
             ? "Paid"
             : item.overdue
             ? `Was due ${shortDate(item.due)}`
-            : item.bill.frequency === "days"
+            : item.bill.frequency === "days" || item.bill.frequency === "once"
             ? `Due ${shortDate(item.due)}`
             : `Due ${ordinal(item.due.getDate())}`}
           {item.bill.frequency === "days"
             ? ` · every ${cycleDays(item.bill)} days`
+            : item.bill.frequency === "once"
+            ? " · one-time"
             : item.bill.frequency !== "monthly" && item.bill.frequency !== "daily" && ` · ${item.bill.frequency}`}
           {!item.paid && autoPays(item) && ` · auto from ${item.bill.accountName || "its account"}`}
         </span>
@@ -573,7 +575,7 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
         <EmptyState
           icon={<CalendarClock className="h-5 w-5" />}
           title="No recurring payments"
-          body="Add EMIs, SIPs, rent or insurance in Settings, or switch on Repeats monthly when you log one."
+          body="Add EMIs, SIPs, rent or insurance in Settings. An entry you date ahead, or set to repeat, shows here too."
         />
       ) : (
         <>

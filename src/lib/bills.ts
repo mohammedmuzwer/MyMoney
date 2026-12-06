@@ -27,13 +27,33 @@ export const DEFAULT_EVERY_DAYS = 90;
 export const cycleDays = (b: Pick<UpcomingBill, "everyDays">) =>
   Math.max(1, Math.round(b.everyDays && b.everyDays > 0 ? b.everyDays : DEFAULT_EVERY_DAYS));
 
+/** The day a payment starts (see `startDate`), if it has one. */
+const startOf = (b: Pick<UpcomingBill, "startDate">): Date | null => {
+  const d = b.startDate ? new Date(b.startDate) : null;
+  return valid(d) ? dayStart(d) : null;
+};
+
+/** When a one-time payment is due: its start date, or else its due day in the month it was added. */
+export const onceDue = (b: UpcomingBill): Date | null => {
+  const start = startOf(b);
+  if (start) return start;
+  const created = b.createdAt ? new Date(b.createdAt) : null;
+  if (!valid(created)) return null;
+  const y = created.getFullYear();
+  const m = created.getMonth();
+  return new Date(y, m, Math.min(b.dueDay || 1, daysIn(y, m)));
+};
+
 /**
  * The day an every-N-days payment counts from: its last payment, or, if it
- * hasn't been paid yet, the day it was added (its first due date).
+ * hasn't been paid yet, its start date or the day it was added (its first
+ * due date).
  */
 const cycleAnchor = (b: UpcomingBill): Date | null => {
   const last = b.lastPaidDate ? new Date(b.lastPaidDate) : null;
   if (valid(last)) return dayStart(last);
+  const start = startOf(b);
+  if (start) return start;
   const created = b.createdAt ? new Date(b.createdAt) : null;
   return valid(created) ? dayStart(created) : null;
 };
@@ -59,20 +79,23 @@ export const nextCycleDate = (b: UpcomingBill): Date | null => {
   return b.lastPaidDate ? addDays(anchor, cycleDays(b)) : anchor;
 };
 
-/** About how much a recurring payment comes to in a month, for totals. */
+/** About how much a recurring payment comes to in a month, for totals. A one-time payment doesn't count. */
 export const monthlyEquivalent = (b: UpcomingBill) =>
-  b.frequency === "daily"
+  b.frequency === "once"
+    ? 0
+    : b.frequency === "daily"
     ? b.amount * 30
     : b.frequency === "days"
     ? (b.amount * 365) / 12 / cycleDays(b)
     : b.amount / periodMonths(b.frequency);
 
 /**
- * The first month a recurring payment counts in: when it was added, or an
- * earlier month it was already paid in. Null when neither date is readable.
+ * The first month a recurring payment counts in: when it starts (or, without
+ * a start date, when it was added), or an earlier month it was already paid
+ * in. Null when neither date is readable.
  */
 const firstMonth = (b: UpcomingBill): number | null => {
-  const months = [b.createdAt, b.lastPaidDate]
+  const months = [b.startDate ?? b.createdAt, b.lastPaidDate]
     .map((v) => (v ? new Date(v) : null))
     .filter((d): d is Date => !!d && !Number.isNaN(d.getTime()))
     .map(monthIndex);
@@ -109,7 +132,9 @@ export const amountForMonth = (b: UpcomingBill, year: number, month: number) =>
  * Quarterly and yearly payments only show in the months they fall due,
  * counted from the last time they were paid (or when they were added).
  * Daily payments are taken as one total for the month, due on its last day.
- * Months before a payment was added don't list it.
+ * Months before a payment was added (or starts) don't list it. A one-time
+ * payment shows in its month and, until it's paid, in each month after it
+ * up to this one, so it's never forgotten.
  *
  * Pass the month's entries to count what's been paid toward each one: a
  * ₹2,000 petrol plan with ₹1,116.81 of fuel already bought has ₹883.19 left.
@@ -128,9 +153,10 @@ export const billsForMonth = (
 
   // An everyday plan (petrol, groceries) is met by any expense in its category
   // from its account, but only when no other plan shares both, so one expense
-  // never counts toward two plans. Others count only entries logged against them.
+  // never counts toward two plans. Others, and one-time payments, count only
+  // entries logged against them.
   const planKey = (b: UpcomingBill) =>
-    entryTypeForBill(b) === "expense" && b.accountId ? `${billCategory(b)}|${b.accountId}` : null;
+    b.frequency !== "once" && entryTypeForBill(b) === "expense" && b.accountId ? `${billCategory(b)}|${b.accountId}` : null;
   const plansPerKey = new Map<string, number>();
   for (const b of active) {
     const k = planKey(b);
@@ -151,6 +177,23 @@ export const billsForMonth = (
 
   return active
     .flatMap((bill) => {
+      if (bill.frequency === "once") {
+        const due = onceDue(bill);
+        if (!due) return [];
+        const last = bill.lastPaidDate ? new Date(bill.lastPaidDate) : null;
+        const markedPaid = valid(last);
+        const dueMonth = monthIndex(due);
+        // Its own month; then, until paid, every month up to this one; once
+        // paid late, the month it was paid in too.
+        const shows =
+          target === dueMonth ||
+          (target > dueMonth && (markedPaid ? target === monthIndex(last!) : target <= monthIndex(today)));
+        if (!shows) return [];
+        const spent = spentToward(bill);
+        const paid = markedPaid || (spent > 0 && spent >= bill.amount);
+        const left = paid ? 0 : round2(Math.max(0, bill.amount - spent));
+        return [{ bill, due, amount: bill.amount, paid, overdue: !paid && due < today, spent, left }];
+      }
       const start = firstMonth(bill);
       if (start !== null && target < start) return [];
       // Nothing more once its last payment's month has gone (a 5-year premium term).
@@ -171,7 +214,7 @@ export const billsForMonth = (
       }
       const period = periodMonths(bill.frequency);
       if (period > 1) {
-        const anchor = new Date(bill.lastPaidDate ?? bill.createdAt ?? "");
+        const anchor = new Date(bill.lastPaidDate ?? bill.startDate ?? bill.createdAt ?? "");
         if (!Number.isNaN(anchor.getTime())) {
           const diff = target - monthIndex(anchor);
           if (((diff % period) + period) % period !== 0) return [];
@@ -194,8 +237,10 @@ export const billsForMonth = (
 
 /**
  * The entry that paying a recurring payment creates. For a past month it is
- * dated on that month's due date so it lands in that month. `amount` is for
- * paying just what's left of a part-spent plan.
+ * dated on that month's due date so it lands in that month; a one-time
+ * payment is dated when it's paid. `amount` is for paying just what's left
+ * of a part-spent plan. One made from an entry keeps that entry's labels,
+ * Fixed / Variable and holding.
  */
 export const billPaymentEntry = (
   b: UpcomingBill,
@@ -205,7 +250,8 @@ export const billPaymentEntry = (
   amount?: number,
 ): EntryInput => {
   const sameMonth = due.getFullYear() === now.getFullYear() && due.getMonth() === now.getMonth();
-  const date = sameMonth ? now.toISOString() : dateInputToISO(toDateInput(due));
+  const once = b.frequency === "once";
+  const date = sameMonth || once ? now.toISOString() : dateInputToISO(toDateInput(due));
   const type = entryTypeForBill(b);
   const category = billCategory(b);
   const look = lookupCategory(type === "invest" ? "invest" : type === "emi" ? "bill" : "expense", category);
@@ -221,11 +267,11 @@ export const billPaymentEntry = (
     accountName: account.name,
     note: b.frequency === "daily" ? `${b.name} (₹${b.amount} × ${days} days)` : b.name,
     date,
-    expenseType: "fixed",
-    isRecurring: true,
-    labels: [],
+    expenseType: type === "expense" ? b.expenseType ?? "fixed" : "fixed",
+    isRecurring: !once,
+    labels: b.labels ?? [],
     // A SIP or premium goes into its holding, so paying it grows that holding.
-    investmentId: type === "invest" ? b.linkedInvestmentId : undefined,
+    investmentId: type === "invest" ? b.linkedInvestmentId ?? b.investmentId : undefined,
     billId: b.id,
   };
 };
@@ -257,7 +303,8 @@ export const isAutoDaily = (b: UpcomingBill) => b.frequency === "daily" && !!b.a
  */
 export const dailyCatchUp = (b: UpcomingBill, now = new Date()): DailyCatchUp[] => {
   if (!isAutoDaily(b) || !b.isActive || !(b.amount > 0)) return [];
-  const created = b.createdAt ? new Date(b.createdAt) : null;
+  // It counts from its start date, if it has one, else from when it was added.
+  const created = startOf(b) ?? (b.createdAt ? new Date(b.createdAt) : null);
   const last = b.lastPaidDate ? new Date(b.lastPaidDate) : null;
   const current = monthIndex(now);
   const from = valid(last) ? monthIndex(last!) + 1 : valid(created) ? monthIndex(created!) : current;
@@ -301,15 +348,20 @@ export const autoPayDates = (b: UpcomingBill, now = new Date()): Date[] => {
   const end = b.endDate ? new Date(b.endDate) : null;
   const last = b.lastPaidDate ? new Date(b.lastPaidDate) : null;
   const earliest = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate());
-  const from = since > earliest ? since : earliest;
+  const start = startOf(b);
+  // Not before it was switched on, a year back at most, and not before it starts.
+  const from = [since, earliest, start].reduce<Date>((a, d) => (d && d > a ? d : a), since);
   let dates: Date[];
-  if (b.frequency === "days") {
+  if (b.frequency === "once") {
+    const due = onceDue(b);
+    dates = due && !valid(last) && due >= from && due <= today ? [due] : [];
+  } else if (b.frequency === "days") {
     dates = cycleDatesBetween(b, from, addDays(today, 1)).filter((d) => !valid(last) || dayStart(last) < d);
   } else {
     // Monthly / quarterly / yearly: the due day in each month it falls due,
     // after the month of the last payment.
     const period = periodMonths(b.frequency);
-    const anchorRaw = new Date(b.lastPaidDate ?? b.createdAt ?? "");
+    const anchorRaw = new Date(b.lastPaidDate ?? b.startDate ?? b.createdAt ?? "");
     const anchor = valid(anchorRaw) ? monthIndex(anchorRaw) : monthIndex(today);
     dates = [];
     for (let m = monthIndex(from); m <= monthIndex(today); m++) {
@@ -338,10 +390,22 @@ export const entryTypeForBill = (b: UpcomingBill): Transaction["type"] => {
   return isBillCategory ? "emi" : "expense";
 };
 
-/** The recurring payment created by an entry's "Repeats monthly" switch. */
+/** An entry dated after today: it isn't logged yet, it waits under Due as a payment to make. */
+export const isLater = (date: string, now = new Date()) => {
+  const d = new Date(date);
+  return valid(d) && dayStart(d) > dayStart(now);
+};
+
+/**
+ * The recurring payment created by an entry's "Repeats" switch, already paid
+ * by that entry. For an entry dated after today nothing is paid yet: it
+ * starts on that day, and `frequency: "once"` makes it a single payment due
+ * then (marked paid when it's made).
+ */
 export const recurringFromEntry = (
   entry: EntryInput,
   repeat: { frequency?: UpcomingBill["frequency"]; everyDays?: number; autoPay?: boolean } = {},
+  now = new Date(),
 ): Omit<UpcomingBill, "id"> => ({
   name: entry.note?.trim() || entry.category,
   amount: entry.amount,
@@ -353,7 +417,7 @@ export const recurringFromEntry = (
   dueDay: new Date(entry.date).getDate(),
   frequency: repeat.frequency ?? "monthly",
   ...(repeat.frequency === "days" ? { everyDays: Math.max(1, Math.round(repeat.everyDays ?? DEFAULT_EVERY_DAYS)) } : {}),
-  ...(repeat.autoPay ? { autoPay: true, autoPaySince: new Date().toISOString() } : {}),
+  ...(repeat.autoPay ? { autoPay: true, autoPaySince: now.toISOString() } : {}),
   type:
     entry.type === "invest"
       ? "sip"
@@ -363,6 +427,9 @@ export const recurringFromEntry = (
       ? "insurance"
       : "bill",
   isActive: true,
-  lastPaidDate: entry.date,
-  createdAt: new Date().toISOString(),
+  ...(isLater(entry.date, now) ? { startDate: entry.date } : { lastPaidDate: entry.date }),
+  ...(entry.labels?.length ? { labels: entry.labels } : {}),
+  ...(entry.type === "expense" ? { expenseType: entry.expenseType } : {}),
+  ...(entry.investmentId ? { investmentId: entry.investmentId } : {}),
+  createdAt: now.toISOString(),
 });

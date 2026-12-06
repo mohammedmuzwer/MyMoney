@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { linkWithPopup } from "firebase/auth";
 import { Plus, X, LogOut, CalendarClock, Tag, Briefcase, Monitor, Sun, Moon } from "lucide-react";
@@ -9,7 +9,7 @@ import { categoryInk } from "../lib/categoryIcons";
 import { CategoryGlyph } from "../components/CategoryIcon";
 import { addCategory, addLabel, countLabelUses, deleteCategory, deleteLabel, updateLabel } from "../lib/labels";
 import { ordinal, rupees, shortDate } from "../lib/format";
-import { cycleDays, monthlyEquivalent, nextCycleDate } from "../lib/bills";
+import { cycleDays, monthlyEquivalent, nextCycleDate, onceDue } from "../lib/bills";
 import { useTheme, type ThemeChoice } from "../lib/theme";
 import type { Account, CategoryKind, IncomeSource, Label, UpcomingBill } from "../lib/types";
 import { AccountForm } from "./settings/AccountForm";
@@ -211,8 +211,12 @@ function IncomeSection() {
   );
 }
 
-/** "Monthly on the 5th", "Every 90 days · next 4 Mar". */
+/** "Monthly on the 5th", "Every 90 days · next 4 Mar", "Once, on 20 Dec". */
 const howOften = (b: UpcomingBill) => {
+  if (b.frequency === "once") {
+    const due = onceDue(b);
+    return due ? `Once, on ${shortDate(due)}${due.getFullYear() !== new Date().getFullYear() ? ` ${due.getFullYear()}` : ""}` : "Once";
+  }
   if (b.frequency === "daily") return "Every day";
   if (b.frequency === "days") {
     const next = nextCycleDate(b);
@@ -234,7 +238,9 @@ const groupOf = (b: UpcomingBill): BillGroup =>
 const BILL_TAB_KEY = "mymoney.recurringTab";
 
 function RecurringSection() {
-  const bills = useAppStore((s) => s.bills);
+  // A one-time payment leaves the list once it's paid: its entry is the record.
+  const all = useAppStore((s) => s.bills);
+  const bills = useMemo(() => all.filter((b) => !(b.frequency === "once" && b.lastPaidDate)), [all]);
   const [editing, setEditing] = useState<{ item: UpcomingBill | null } | null>(null);
   // Remembered on this device, like the Investments tabs on Wealth.
   const [tab, setTabState] = useState<BillGroup | "all">(() => {

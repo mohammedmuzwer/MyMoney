@@ -68,7 +68,7 @@ export function useDailyPayments() {
     if (!loaded) return;
     const daily = bills.filter((b) => isAutoDaily(b) && b.isActive);
     if (daily.length === 0) return;
-    const key = today + JSON.stringify(daily.map((b) => [b.id, b.amount, b.accountId, b.lastPaidDate]));
+    const key = today + JSON.stringify(daily.map((b) => [b.id, b.amount, b.accountId, b.lastPaidDate, b.startDate]));
     if (key === lastDailySync) return;
     lastDailySync = key;
     syncDailyPayments(daily).catch((err) => {
@@ -92,7 +92,7 @@ export function useAutoPayments() {
     if (!loaded) return;
     const auto = bills.filter((b) => isAutoPay(b) && b.isActive);
     if (auto.length === 0) return;
-    const key = today + JSON.stringify(auto.map((b) => [b.id, b.amount, b.accountId, b.lastPaidDate, b.frequency, b.everyDays, b.dueDay, b.autoPaySince]));
+    const key = today + JSON.stringify(auto.map((b) => [b.id, b.amount, b.accountId, b.lastPaidDate, b.frequency, b.everyDays, b.dueDay, b.autoPaySince, b.startDate]));
     if (key === lastAutoPaySync) return;
     lastAutoPaySync = key;
     syncAutoPayments(auto).catch((err) => {

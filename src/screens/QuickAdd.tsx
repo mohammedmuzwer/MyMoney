@@ -3,10 +3,14 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAppStore } from "../lib/store";
 import { subscribeEntriesSince } from "../lib/transactions";
 import { quickAddPreset } from "../lib/smsQuickAdd";
+import { CATEGORY_LOOK_BACK_DAYS } from "../lib/categoryUse";
 import type { Transaction } from "../lib/types";
 
-/** How far back to look for the same payment already logged. */
-const LOOK_BACK_DAYS = 45;
+/**
+ * How far back to look: for the same payment already logged, and for what
+ * you filed earlier payments to the same payee under.
+ */
+const LOOK_BACK_DAYS = CATEGORY_LOOK_BACK_DAYS;
 
 /**
  * The quick-add link: /add#sms=<a bank message> (from an iPhone Shortcut),
@@ -21,7 +25,7 @@ export default function QuickAdd() {
   const [entries, setEntries] = useState<Transaction[] | null>(null);
   const done = useRef(false);
 
-  // Recent entries, to spot a payment that's already in.
+  // Recent entries, to spot a payment that's already in and pick its category.
   useEffect(() => {
     const since = new Date();
     since.setDate(since.getDate() - LOOK_BACK_DAYS);

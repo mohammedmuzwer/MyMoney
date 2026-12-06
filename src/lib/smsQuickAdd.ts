@@ -4,6 +4,7 @@ import { toDateInput, txnDate } from "./entries";
 import { isAutoDaily, isAutoPay } from "./bills";
 import { activeTopUp } from "./topUp";
 import { exactRupees, shortDate } from "./format";
+import { learnedCategory } from "./categoryUse";
 
 /**
  * Quick add from a bank message. An iPhone Shortcut opens
@@ -223,6 +224,10 @@ const incomeCategory = (text: string) =>
 
 type Context = { accounts: Account[]; bills: UpcomingBill[]; entries: Transaction[]; now?: Date };
 
+/** What you filed earlier payments to the same payee under comes first; the word list is the fallback. */
+const learned = (ctx: Context, mode: "expense" | "income", note: string | undefined) =>
+  note ? learnedCategory(ctx.entries, mode, note)?.category : undefined;
+
 const near = (a: Date, b: Date, days: number) => Math.abs(a.getTime() - b.getTime()) <= days * 86_400_000 + 12 * 3_600_000;
 const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.005;
 
@@ -311,9 +316,10 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
     } else if (p.direction === "in" && other) {
       preset = { ...base, mode: "transfer", accountId: other.id, toAccountId: account?.id };
     } else if (p.direction === "in") {
-      preset = { ...base, mode: "income", accountId: account?.id, note: p.payee, category: incomeCategory(sms) };
+      preset = { ...base, mode: "income", accountId: account?.id, note: p.payee, category: learned(ctx, "income", p.payee) ?? incomeCategory(sms) };
     } else {
-      preset = { ...base, mode: "expense", accountId: account?.id, note: p.atm ? "Cash withdrawal" : p.payee, category: guessCategory(`${p.payee ?? ""} ${sms}`) };
+      const note = p.atm ? "Cash withdrawal" : p.payee;
+      preset = { ...base, mode: "expense", accountId: account?.id, note, category: learned(ctx, "expense", note) ?? guessCategory(`${p.payee ?? ""} ${sms}`) };
     }
   } else {
     const amount = Number((params.get("amount") ?? "").replace(/,/g, ""));
@@ -327,7 +333,10 @@ export function quickAddPreset(params: URLSearchParams, ctx: Context): EntryPres
       amount: amount > 0 ? Math.round(amount * 100) / 100 : undefined,
       accountId: account?.id,
       note,
-      category: params.get("category") ?? (note ? guessCategory(note) : undefined),
+      category:
+        params.get("category") ??
+        (!type || type === "expense" || type === "income" ? learned(ctx, type ?? "expense", note) : undefined) ??
+        (note ? guessCategory(note) : undefined),
       date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined,
     };
     if (!preset.amount && !preset.accountId && !note) return {};

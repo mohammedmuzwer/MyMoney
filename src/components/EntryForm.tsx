@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import { addDoc, collection } from "firebase/firestore";
-import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Sparkles, X } from "lucide-react";
 import { db, auth } from "../lib/firebase";
 import { useAppStore, defaultAccount, spendingAccount, type EntryMode, type EntryPreset } from "../lib/store";
 import { createEntry, deleteEntry, updateEntry, addUpcomingBill, inBackground, type EntryInput } from "../lib/transactions";
 import { addCategory } from "../lib/labels";
-import { categoryChips, categoryUse, entryMode } from "../lib/categoryUse";
-import { useCategoryHistory } from "../lib/hooks";
+import { categoryChips, categoryUse, entryMode, learnedCategory } from "../lib/categoryUse";
+import { useCategoryHistory, useMonthEntries } from "../lib/hooks";
 import { DEFAULT_EVERY_DAYS, recurringFromEntry } from "../lib/bills";
 import { canonicalCategory, categoriesFor, lookupCategory, SWATCHES } from "../lib/categories";
 import { dateInputToISO, toDateInput, txnDate } from "../lib/entries";
@@ -90,6 +90,15 @@ function EntryFormBody({
   const [category, setCategory] = useState(
     (edit ? canonicalCategory(edit.category) : undefined) ?? preset?.category ?? (startMode === "transfer" ? "Food" : DEFAULT_CATEGORY[startMode]),
   );
+  // Picked by hand (or the entry's own, when changing one): the note no longer picks it.
+  const [categoryChosen, setCategoryChosen] = useState(!!edit);
+  /** The category a note's pick replaced, to go back to if the note stops matching. */
+  const [beforeLearned, setBeforeLearned] = useState<string | null>(null);
+  const pickCategory = (name: string) => {
+    setCategory(name);
+    setCategoryChosen(true);
+    setBeforeLearned(null);
+  };
   const [accountId, setAccountIdState] = useState(edit?.accountId ?? preset?.accountId ?? defaultFor(startMode));
   // Once an account is picked by hand (or came with the entry), switching tabs keeps it.
   const [accountChosen, setAccountChosen] = useState(!!(edit?.accountId ?? preset?.accountId));
@@ -117,18 +126,52 @@ function EntryFormBody({
   const [newLabel, setNewLabel] = useState("");
   // The categories picked most show; the rest fold away behind More.
   const history = useCategoryHistory();
+  // The history is read once a day; this month's entries, kept live, add today's.
+  const [thisYear, thisMonth] = useMemo(() => {
+    const now = new Date();
+    return [now.getFullYear(), now.getMonth()];
+  }, []);
+  const monthSoFar = useMonthEntries(thisYear, thisMonth);
+  const pool = useMemo(() => {
+    const byId = new Map((history ?? []).map((t) => [t.id, t]));
+    for (const t of monthSoFar ?? []) byId.set(t.id, t);
+    return [...byId.values()];
+  }, [history, monthSoFar]);
   const [allCategories, setAllCategories] = useState(false);
   /** A category being added right here: its icon and name. */
   const [newCategory, setNewCategory] = useState<{ emoji: string; name: string } | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  /** The category earlier entries with this note were filed under, if it's one you can pick on this tab. */
+  const learnFor = (m: EntryMode, text: string) => {
+    if (m === "transfer" || categoryChosen || !text.trim()) return undefined;
+    const found = learnedCategory(pool, m, text);
+    return found && categoriesFor(KIND[m], custom).some((c) => c.name === found.category) ? found : undefined;
+  };
+  /** Typing a note files the entry the way you filed that note before ("Swiggy" → Food). */
+  const changeNote = (text: string) => {
+    setNote(text);
+    if (categoryChosen || mode === "transfer") return;
+    const found = learnFor(mode, text);
+    if (found) {
+      if (beforeLearned === null) setBeforeLearned(category);
+      setCategory(found.category);
+    } else if (beforeLearned !== null) {
+      setCategory(beforeLearned);
+      setBeforeLearned(null);
+    }
+  };
+
   const setMode = (m: EntryMode) => {
     setModeState(m);
     if (!accountChosen) setAccountIdState(defaultFor(m));
+    setBeforeLearned(null);
     if (m !== "transfer") {
       const list = categoriesFor(KIND[m], custom);
-      if (!list.some((c) => c.name === category)) setCategory(DEFAULT_CATEGORY[m]);
+      const found = learnFor(m, note);
+      if (found) setCategory(found.category);
+      else if (!list.some((c) => c.name === category)) setCategory(DEFAULT_CATEGORY[m]);
     }
     setError("");
   };
@@ -138,6 +181,9 @@ function EntryFormBody({
   const categories = mode === "transfer" ? [] : categoriesFor(KIND[mode], custom);
   const use = useMemo(() => (mode === "transfer" ? new Map() : categoryUse(history ?? [], mode)), [history, mode]);
   const chips = categoryChips(categories, use, category, allCategories);
+  // A few hundred notes to look through: quick enough on every key press.
+  const learnedNow = learnFor(mode, note);
+  const learned = learnedNow?.category === category ? learnedNow : undefined;
 
   const toggleLabel = (name: string) =>
     setChosenLabels((cur) => (cur.includes(name) ? cur.filter((l) => l !== name) : [...cur, name]));
@@ -165,7 +211,7 @@ function EntryFormBody({
     const kind = KIND[mode];
     const existing = categoriesFor(kind, custom).find((c) => c.name.toLowerCase() === name.toLowerCase());
     if (existing) {
-      setCategory(existing.name);
+      pickCategory(existing.name);
       setNewCategory(null);
       return;
     }
@@ -173,7 +219,7 @@ function EntryFormBody({
     const color = SWATCHES[custom.length % SWATCHES.length];
     inBackground(addCategory(kind, name, emoji, color), `The category ${name}`);
     setFresh((cur) => [...cur, { id: `new:${kind}:${name}`, kind, name, emoji, color, createdAt: new Date().toISOString() }]);
-    setCategory(name);
+    pickCategory(name);
     setNewCategory(null);
   };
 
@@ -225,7 +271,7 @@ function EntryFormBody({
   const pickHolding = (id: string) => {
     setInvestmentId(id);
     const inv = investments.find((i) => i.id === id);
-    if (inv) setCategory(INVESTMENT_CATEGORY[inv.type] ?? "Other");
+    if (inv) pickCategory(INVESTMENT_CATEGORY[inv.type] ?? "Other");
   };
 
   const save = async () => {
@@ -320,7 +366,7 @@ function EntryFormBody({
                 key={c.name}
                 type="button"
                 aria-pressed={c.name === category}
-                onClick={() => setCategory(c.name)}
+                onClick={() => pickCategory(c.name)}
                 className={cx(
                   "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors",
                   c.name === category ? "border-primary bg-primary text-on-primary" : "border-line text-ink-2 hover:border-line-strong hover:text-ink",
@@ -439,7 +485,15 @@ function EntryFormBody({
           <TextInput id="entry-date" type="date" value={date} max={toDateInput(new Date())} onChange={(e) => e.target.value && setDate(e.target.value)} />
         </Field>
         <Field label="Note" htmlFor="entry-note">
-          <TextInput id="entry-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={mode === "income" ? "November salary" : "Lunch with team"} />
+          <TextInput id="entry-note" value={note} onChange={(e) => changeNote(e.target.value)} placeholder={mode === "income" ? "November salary" : "Lunch with team"} />
+          {learned && (
+            <p className="animate-fade mt-1.5 flex items-start gap-1.5 text-[12px] leading-snug text-ink-3">
+              <Sparkles className="mt-px h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+              <span>
+                Filed under <span className="font-semibold text-ink-2">{learned.category}</span>, {learned.same ? "like last time" : <>like “{learned.like}”</>}
+              </span>
+            </p>
+          )}
         </Field>
       </div>
 

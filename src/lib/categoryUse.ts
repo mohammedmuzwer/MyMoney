@@ -38,6 +38,61 @@ export function categoryUse(entries: Transaction[], mode: CategoryMode): Map<str
   return use;
 }
 
+/** Words that say nothing about who was paid: "UPI to Swiggy Ltd" is about Swiggy. */
+const NOISE = new Set([
+  "a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "the", "to", "via", "with",
+  "upi", "imps", "neft", "pay", "paid", "payment", "txn", "ref", "no",
+  "ltd", "limited", "pvt", "private", "llp", "india", "mr", "mrs", "ms",
+]);
+
+/**
+ * What a note is about, for matching it with earlier ones: lower case, no
+ * numbers or symbols, no filler words. "UPI/Swiggy Ltd 4421" → "swiggy".
+ * Letters of any script count.
+ */
+export const noteKey = (note: string) =>
+  note
+    .toLowerCase()
+    // Letters with their marks: Tamil and Hindi vowel signs are marks, not letters.
+    .replace(/[^\p{L}\p{M}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !NOISE.has(w))
+    .join(" ");
+
+/** A category picked from earlier entries: `same` when their note matched in full, else `like` is the one it was matched with. */
+export type LearnedCategory = { category: string; same: boolean; like: string };
+
+/**
+ * The category earlier entries with this note were filed under, on this tab,
+ * so the next "Swiggy" lands in Food on its own. The same note wins, and the
+ * latest one if you've changed your mind. Failing that, notes starting with
+ * the same word ("Swiggy Instamart" for "Swiggy"), only if they all agree.
+ */
+export function learnedCategory(entries: Transaction[], mode: CategoryMode, note: string): LearnedCategory | undefined {
+  const key = noteKey(note);
+  if (!key) return undefined;
+  const first = key.split(" ")[0];
+  let same: Transaction | undefined;
+  /** By category, the latest entry starting with the same word. */
+  const alike = new Map<string, Transaction>();
+  const later = (a: Transaction, b: Transaction | undefined) => !b || txnDate(a).getTime() > txnDate(b).getTime();
+  for (const t of entries) {
+    if (!t.note || entryMode(t) !== mode) continue;
+    const k = noteKey(t.note);
+    if (!k) continue;
+    if (k === key) {
+      if (later(t, same)) same = t;
+    } else if (first.length >= 3 && k.split(" ")[0] === first) {
+      const c = canonicalCategory(t.category);
+      if (later(t, alike.get(c))) alike.set(c, t);
+    }
+  }
+  if (same) return { category: canonicalCategory(same.category), same: true, like: same.note!.trim() };
+  if (alike.size !== 1) return undefined;
+  const [[category, t]] = [...alike];
+  return { category, same: false, like: t.note!.trim() };
+}
+
 /**
  * The category chips to show. Folded: the most picked first (the more recent
  * on a tie), topped up from the usual order while there's little history,

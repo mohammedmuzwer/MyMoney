@@ -185,15 +185,19 @@
   }
   /* iPhone: a date field otherwise keeps a fixed minimum width, which made
      forms wider than the screen so they slid sideways; its text is also
-     centred by default. */
+     centred by default. It stays a flex box, as iPhone lays it out, so the
+     date sits in the middle of the box, not at the top. */
   input[type='date'] {
     -webkit-appearance: none;
     appearance: none;
-    display: block;
+    display: flex;
+    align-items: center;
     min-width: 0;
   }
   input[type='date']::-webkit-date-and-time-value {
     text-align: left;
+    margin-top: 0;
+    margin-bottom: 0;
   }
 }
 

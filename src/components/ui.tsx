@@ -611,6 +611,10 @@ export function Toggle({
 }
 
 /** Pick one account. */
+/**
+ * Accounts side by side in one row: the picked one opens out with its
+ * balance, the rest stay small. With many accounts the row scrolls sideways.
+ */
 export function AccountPicker({
   accounts,
   value,
@@ -623,34 +627,51 @@ export function AccountPicker({
   exclude?: string;
 }) {
   const list = accounts.filter((a) => a.id !== exclude);
+  const row = useRef<HTMLDivElement>(null);
+  // Keep the picked one in view when the row scrolls.
+  useEffect(() => {
+    const el = row.current;
+    const picked = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!el || !picked || el.scrollWidth <= el.clientWidth) return;
+    const left = picked.offsetLeft - el.offsetLeft;
+    if (left < el.scrollLeft || left + picked.offsetWidth > el.scrollLeft + el.clientWidth)
+      el.scrollTo({ left: Math.max(0, left - 8), behavior: reduceMotion() ? "auto" : "smooth" });
+  }, [value]);
   if (list.length === 0) {
     return <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-[13px] text-ink-2">Add an account in Settings first.</p>;
   }
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-      {list.map((a) => (
-        <button
-          key={a.id}
-          type="button"
-          onClick={() => onChange(a.id)}
-          aria-pressed={a.id === value}
-          className={cx(
-            "flex items-center gap-2.5 rounded-2xl border px-3.5 py-3 text-left transition-colors",
-            a.id === value ? "border-accent bg-accent-bg" : "border-line bg-surface hover:border-line-strong",
-          )}
-        >
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: a.color || "var(--text-3)" }} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-ink">{a.name}</span>
-            {cardLimitLeft(a) !== null ? (
-              // A card shows what can still be spent on it.
-              <span className="num block truncate text-[12px] text-ink-3">{exactRupees(cardLimitLeft(a) ?? 0)} left to spend</span>
-            ) : (
-              <span className={cx("num block text-[12px]", a.balance < 0 ? "text-expense" : "text-ink-3")}>{a.balance < 0 ? "−" : ""}{exactRupees(a.balance)}</span>
+    <div ref={row} className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {list.map((a) => {
+        const on = a.id === value;
+        const left = cardLimitLeft(a);
+        const balance = left !== null ? `${exactRupees(left)} left` : `${a.balance < 0 ? "−" : ""}${exactRupees(a.balance)}`;
+        return (
+          <button
+            key={a.id}
+            type="button"
+            onClick={() => onChange(a.id)}
+            aria-pressed={on}
+            aria-label={`${a.name}, ${balance}`}
+            className={cx(
+              "flex h-[60px] min-w-0 items-center rounded-2xl border transition-[flex-grow,background-color,border-color,transform] duration-300 ease-out active:scale-[0.97]",
+              on
+                ? "min-w-[128px] grow-[2.6] basis-0 gap-2 border-accent bg-accent-bg px-3 text-left"
+                : "min-w-[58px] grow basis-0 flex-col justify-center gap-1 border-line bg-surface px-1 text-center hover:border-line-strong",
             )}
-          </span>
-        </button>
-      ))}
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.color || "var(--text-3)" }} />
+            {on ? (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13.5px] font-semibold text-ink">{a.name}</span>
+                <span className={cx("num block truncate text-[12px]", left === null && a.balance < 0 ? "text-expense" : "text-ink-2")}>{balance}</span>
+              </span>
+            ) : (
+              <span className="line-clamp-2 w-full break-words text-[11px] font-medium leading-[1.2] text-ink-2">{a.name}</span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }

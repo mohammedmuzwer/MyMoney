@@ -294,6 +294,9 @@ function EntryFormBody({
   const today = toDateInput(new Date());
   const canSchedule = !edit && (mode === "expense" || mode === "emi" || mode === "invest");
   const later = canSchedule && date > today;
+  /** Latest date it can have: today, or the later date an older entry already has. */
+  const ownDate = edit ? toDateInput(txnDate(edit)) : "";
+  const latest = ownDate > today ? ownDate : today;
 
   const build = (): EntryInput | string => {
     const value = parseAmount(amount);
@@ -352,7 +355,7 @@ function EntryFormBody({
     const days = Number(everyDays);
     if (repeat && repeatEvery === "days" && !(Number.isInteger(days) && days >= 1 && days <= 366))
       return setError("Enter how many days apart it repeats, like 90.");
-    if (date > today && !canSchedule) return setError("Pick today or an earlier date.");
+    if (date > latest && !canSchedule) return setError("Pick today or an earlier date.");
     // Nothing leaves the account until it's paid, so there's no balance to check yet.
     const outflow = entry.type !== "income" && !later;
     if (
@@ -573,7 +576,7 @@ function EntryFormBody({
 
       <div className="grid gap-x-3 sm:grid-cols-2">
         <Field label="Date" htmlFor="entry-date">
-          <TextInput id="entry-date" type="date" value={date} max={canSchedule ? undefined : today} onChange={(e) => e.target.value && setDate(e.target.value)} />
+          <TextInput id="entry-date" type="date" value={date} max={canSchedule ? undefined : latest} onChange={(e) => e.target.value && setDate(e.target.value)} />
         </Field>
         <Field label="Note" htmlFor="entry-note">
           <TextInput id="entry-note" value={note} onChange={(e) => changeNote(e.target.value)} placeholder={mode === "income" ? "November salary" : "Lunch with team"} />

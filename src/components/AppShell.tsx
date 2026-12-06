@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, PieChart, Settings, Plus, Sun, Moon } from "lucide-react";
 import { isCurrentMonth, useAppStore } from "../lib/store";
 import { monthLabel } from "../lib/format";
-import { useAutoPayments, useAutoTopUps, useDailyPayments, useLiveMetalPrices } from "../lib/hooks";
+import { useAutoPayments, useAutoTopUps, useDailyPayments, useLaterEntriesToDue, useLiveMetalPrices } from "../lib/hooks";
 import { Button, IconButton } from "./ui";
 import { useTheme } from "../lib/theme";
 import { cx } from "./styles";
@@ -128,6 +128,7 @@ export default function AppShell() {
   useDailyPayments();
   useAutoPayments();
   useAutoTopUps();
+  useLaterEntriesToDue();
   useLiveMetalPrices();
 
   return (

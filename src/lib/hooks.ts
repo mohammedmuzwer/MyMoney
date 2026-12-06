@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { runAutoTopUp, subscribeBillPayments, subscribeEntriesBetween, subscribeEntriesSince, subscribeMonthTransactions, syncAutoPayments, syncDailyPayments } from "./transactions";
+import { moveLaterEntriesToDue, runAutoTopUp, subscribeBillPayments, subscribeEntriesBetween, subscribeEntriesSince, subscribeMonthTransactions, syncAutoPayments, syncDailyPayments } from "./transactions";
 import { billsForMonth, isAutoDaily, isAutoPay } from "./bills";
 import { activeTopUp, SPEED_DAYS, topUpOutlook, topUpsNeeded, type TopUpOutlook } from "./topUp";
 import { toDateInput, txnDate } from "./entries";
@@ -38,6 +38,8 @@ export function useAutoTopUps() {
 let lastDailySync = "";
 /** Same for payments that pay themselves. */
 let lastAutoPaySync = "";
+/** Who was last checked for entries dated ahead, and on which day. */
+let lastLaterCheck = "";
 
 /** Today's date ("2026-12-04"), updated when the app comes back to the front on a new day. */
 function useToday() {
@@ -100,6 +102,32 @@ export function useAutoPayments() {
       lastAutoPaySync = "";
     });
   }, [loaded, bills, today]);
+}
+
+/**
+ * Entries dated after today from before such entries waited under Due are
+ * moved there (see moveLaterEntriesToDue) on opening the app, once a day,
+ * with a note saying so.
+ */
+export function useLaterEntriesToDue() {
+  const loaded = useAppStore((s) => s.loaded);
+  const uid = useAppStore((s) => s.user?.uid);
+  const today = useToday();
+
+  useEffect(() => {
+    if (!loaded || !uid) return;
+    const key = `${uid}|${today}`;
+    if (key === lastLaterCheck) return;
+    lastLaterCheck = key;
+    moveLaterEntriesToDue()
+      .then((n) => {
+        if (n > 0) useAppStore.getState().showToast(n === 1 ? "An entry dated ahead is now under Due" : `${n} entries dated ahead are now under Due`);
+      })
+      .catch((err) => {
+        console.error("Entries dated ahead couldn't be moved to Due", err);
+        lastLaterCheck = "";
+      });
+  }, [loaded, uid, today]);
 }
 
 /** How often gold and silver are moved to the live price while the app is in front. */

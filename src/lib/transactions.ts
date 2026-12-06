@@ -24,7 +24,7 @@ import {
 import type { Account, HoldingCut, IncomeSource, Investment, Transaction, UpcomingBill } from "./types";
 import { INVESTMENT_CATEGORY, takeOutOf, withCutUndone } from "./wealthMath";
 import { lookupCategory } from "./categories";
-import { autoPayDates, autoPayEntryId, billPaymentEntry, dailyCatchUp, entryTypeForBill } from "./bills";
+import { autoPayDates, autoPayEntryId, billPaymentEntry, dailyCatchUp, entryTypeForBill, laterBillId, recurringFromEntry, waitsAsDue } from "./bills";
 import { activeTopUp, topUpEntry, topUpsNeeded } from "./topUp";
 import {
   txnDate,
@@ -483,6 +483,64 @@ export const markBillPaid = async (b: UpcomingBill, account: Account, due: Date,
     accountId: account.id,
     accountName: account.name,
   });
+};
+
+/**
+ * Entries dated after today, saved before such entries waited under Due,
+ * become what a new one is now: a one-time payment due that day, logged
+ * only when it's marked paid. The entry goes, and its money goes back to
+ * the account (and out of the holding) until then. Each is a transaction
+ * with a fixed payment id, so two open devices never move one twice.
+ * Returns how many moved.
+ */
+export const moveLaterEntriesToDue = async (now = new Date()) => {
+  const userId = uid();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const found = await getDocs(query(collection(db, "users", userId, "transactions"), where("date", ">=", tomorrow.toISOString())));
+  let moved = 0;
+  for (const d of found.docs) {
+    if (!waitsAsDue(d.data() as Transaction, now)) continue;
+    const done = await runTransaction(db, async (tx) => {
+      const billRef = doc(db, "users", userId, "upcomingBills", laterBillId(d.id));
+      const [entrySnap, billSnap] = [await tx.get(d.ref), await tx.get(billRef)];
+      if (!entrySnap.exists() || billSnap.exists()) return false;
+      const entry = { ...(entrySnap.data() as Transaction), id: d.id };
+      const effect = waitsAsDue(entry, now) ? balanceEffect(entry) : null;
+      if (!effect) return false;
+
+      // A transaction reads everything before it writes.
+      const balances: [DocumentReference, number][] = [];
+      if (effect.wallet) balances.push([doc(db, "users", userId, "wallet", "default"), effect.wallet]);
+      for (const [id, delta] of Object.entries(effect.accounts)) {
+        if (delta) balances.push([doc(db, "users", userId, "accounts", id), delta]);
+      }
+      const balanceSnaps: Awaited<ReturnType<typeof tx.get>>[] = [];
+      for (const [ref] of balances) balanceSnaps.push(await tx.get(ref));
+      const holdings = Object.entries(holdingEffect(entry)).filter(([, delta]) => delta);
+      const holdingSnaps: Awaited<ReturnType<typeof tx.get>>[] = [];
+      for (const [id] of holdings) holdingSnaps.push(await tx.get(doc(db, "users", userId, "investments", id)));
+
+      // Undo what logging it did, as deleting it would.
+      balances.forEach(([ref, delta], i) => {
+        if (balanceSnaps[i].exists()) tx.update(ref, { balance: increment(-delta) });
+      });
+      holdings.forEach(([, delta], i) => {
+        const snap = holdingSnaps[i];
+        if (!snap.exists()) return;
+        const recordedPutIn = Number((snap.data() as { investedAmount?: number }).investedAmount ?? 0) > 0;
+        tx.update(snap.ref, {
+          currentValue: increment(-delta),
+          ...(recordedPutIn ? { investedAmount: increment(-delta) } : {}),
+          updatedAt: now.toISOString(),
+        });
+      });
+      tx.set(billRef, withoutUndefined(recurringFromEntry(entry, { frequency: "once" }, now)));
+      tx.delete(d.ref);
+      return true;
+    });
+    if (done) moved += 1;
+  }
+  return moved;
 };
 
 /** The one entry a daily payment keeps per month. */

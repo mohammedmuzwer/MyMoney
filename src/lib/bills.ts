@@ -397,6 +397,18 @@ export const isLater = (date: string, now = new Date()) => {
 };
 
 /**
+ * An entry that should be waiting under Due instead of logged: an expense,
+ * EMI or investment dated after today, saved before such entries waited
+ * there (or typed past the date picker). A payment of something already due
+ * stays as it is.
+ */
+export const waitsAsDue = (t: Pick<Transaction, "type" | "date" | "billId">, now = new Date()) =>
+  (t.type === "expense" || t.type === "emi" || t.type === "invest") && !t.billId && isLater(t.date, now);
+
+/** The one-time payment such an entry becomes: a fixed id, so it's only ever made once. */
+export const laterBillId = (entryId: string) => `later-${entryId}`;
+
+/**
  * The recurring payment created by an entry's "Repeats" switch, already paid
  * by that entry. For an entry dated after today nothing is paid yet: it
  * starts on that day, and `frequency: "once"` makes it a single payment due

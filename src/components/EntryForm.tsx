@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { addDoc, collection } from "firebase/firestore";
-import { ChevronDown, ChevronUp, Plus, Sparkles, X } from "lucide-react";
+import { ChevronDown, ChevronUp, History, Plus, Sparkles, X } from "lucide-react";
 import { db, auth } from "../lib/firebase";
 import { useAppStore, defaultAccount, spendingAccount, type EntryMode, type EntryPreset } from "../lib/store";
 import { createEntry, deleteEntry, updateEntry, addUpcomingBill, inBackground, type EntryInput } from "../lib/transactions";
 import { addCategory } from "../lib/labels";
 import { categoryChips, categoryUse, entryMode, learnedCategory } from "../lib/categoryUse";
 import { useCategoryHistory, useMonthEntries } from "../lib/hooks";
+import { clearDraft, draftWorthKeeping, readDraft, writeDraft, type EntryDraft } from "../lib/entryDraft";
 import { DEFAULT_EVERY_DAYS, recurringFromEntry } from "../lib/bills";
 import { canonicalCategory, categoriesFor, lookupCategory, SWATCHES } from "../lib/categories";
 import { dateInputToISO, toDateInput, txnDate } from "../lib/entries";
@@ -54,10 +55,17 @@ const modeOf = (t: Transaction): EntryMode => entryMode(t);
 export default function EntryForm() {
   const { open, edit, preset } = useAppStore((s) => s.entryForm);
   const closeEntry = useAppStore((s) => s.closeEntry);
+  // Start fresh: the form mounts again, empty.
+  const [round, setRound] = useState(0);
+  /** Closed without saving (×, a tap outside, a pull down): say a new entry was kept. */
+  const dismiss = () => {
+    if (!edit && readDraft(useAppStore.getState().user?.uid)) useAppStore.getState().showToast("Kept as a draft");
+    closeEntry();
+  };
   return (
-    <Sheet open={open} onClose={closeEntry} title={edit ? "Edit entry" : "Add entry"}>
+    <Sheet open={open} onClose={dismiss} title={edit ? "Edit entry" : "Add entry"}>
       {/* Mounted fresh each time the sheet opens, so it starts from the right values. */}
-      {open && <EntryFormBody edit={edit} preset={preset} onDone={closeEntry} />}
+      {open && <EntryFormBody key={round} edit={edit} preset={preset} onDone={closeEntry} onFresh={() => setRound((r) => r + 1)} />}
     </Sheet>
   );
 }
@@ -66,12 +74,21 @@ function EntryFormBody({
   edit,
   preset,
   onDone,
+  onFresh,
 }: {
   edit: Transaction | null;
   preset: EntryPreset | null;
   onDone: () => void;
+  /** Drop the draft and start the form over, empty. */
+  onFresh: () => void;
 }) {
   const accounts = useAppStore((s) => s.accounts);
+  const uid = useAppStore((s) => s.user?.uid);
+  // The new entry left unsaved last time, when opened plainly with + (not to
+  // change an entry, or filled in from a bank message).
+  const [draft] = useState(() => (edit || (preset && Object.keys(preset).length > 0) ? null : readDraft(uid)));
+  /** One of your accounts still, or nothing. */
+  const stillThere = (id: string | undefined) => (id && accounts.some((a) => a.id === id) ? id : undefined);
   const labels = useAppStore((s) => s.labels);
   const stored = useAppStore((s) => s.categories);
   // Categories added from this form show (and save with their icon) straight
@@ -84,14 +101,14 @@ function EntryFormBody({
   /** Expenses start from the spending account (e.g. PhonePe wallet); everything else from the main one. */
   const defaultFor = (m: EntryMode) => (m === "expense" ? spending : primary)?.id ?? "";
 
-  const startMode: EntryMode = edit ? modeOf(edit) : preset?.mode ?? "expense";
+  const startMode: EntryMode = edit ? modeOf(edit) : draft?.mode ?? preset?.mode ?? "expense";
   const [mode, setModeState] = useState<EntryMode>(startMode);
-  const [amount, setAmount] = useState(edit ? String(edit.amount) : preset?.amount ? String(preset.amount) : "");
+  const [amount, setAmount] = useState(edit ? String(edit.amount) : draft ? draft.amount : preset?.amount ? String(preset.amount) : "");
   const [category, setCategory] = useState(
-    (edit ? canonicalCategory(edit.category) : undefined) ?? preset?.category ?? (startMode === "transfer" ? "Food" : DEFAULT_CATEGORY[startMode]),
+    (edit ? canonicalCategory(edit.category) : undefined) ?? draft?.category ?? preset?.category ?? (startMode === "transfer" ? "Food" : DEFAULT_CATEGORY[startMode]),
   );
   // Picked by hand (or the entry's own, when changing one): the note no longer picks it.
-  const [categoryChosen, setCategoryChosen] = useState(!!edit);
+  const [categoryChosen, setCategoryChosen] = useState(!!edit || !!draft?.categoryChosen);
   /** The category a note's pick replaced, to go back to if the note stops matching. */
   const [beforeLearned, setBeforeLearned] = useState<string | null>(null);
   const pickCategory = (name: string) => {
@@ -99,9 +116,9 @@ function EntryFormBody({
     setCategoryChosen(true);
     setBeforeLearned(null);
   };
-  const [accountId, setAccountIdState] = useState(edit?.accountId ?? preset?.accountId ?? defaultFor(startMode));
+  const [accountId, setAccountIdState] = useState(edit?.accountId ?? stillThere(draft?.accountId) ?? preset?.accountId ?? defaultFor(startMode));
   // Once an account is picked by hand (or came with the entry), switching tabs keeps it.
-  const [accountChosen, setAccountChosen] = useState(!!(edit?.accountId ?? preset?.accountId));
+  const [accountChosen, setAccountChosen] = useState(!!(edit?.accountId ?? preset?.accountId) || (!!draft?.accountChosen && !!stillThere(draft.accountId)));
   const setAccountId = (id: string) => {
     setAccountIdState(id);
     setAccountChosen(true);
@@ -109,20 +126,62 @@ function EntryFormBody({
   const [toAccountId, setToAccountId] = useState(
     // Top-ups go from the main account into the spending wallet, so that is the default.
     edit?.toAccountId ??
+      stillThere(draft?.toAccountId) ??
       preset?.toAccountId ??
       (spending && spending.id !== primary?.id ? spending.id : accounts.find((a) => a.id !== (edit?.accountId ?? primary?.id))?.id) ??
       "",
   );
-  const [date, setDate] = useState(edit ? toDateInput(txnDate(edit)) : preset?.date ?? toDateInput(new Date()));
-  const [note, setNote] = useState(edit?.note ?? preset?.note ?? "");
-  const [chosenLabels, setChosenLabels] = useState<string[]>(edit?.labels ?? []);
-  const [fixed, setFixed] = useState(edit ? edit.expenseType === "fixed" : false);
-  const [repeat, setRepeat] = useState(false);
-  const [repeatEvery, setRepeatEvery] = useState<UpcomingBill["frequency"]>("monthly");
-  const [everyDays, setEveryDays] = useState(String(DEFAULT_EVERY_DAYS));
-  const [autoPay, setAutoPay] = useState(false);
+  const [date, setDate] = useState(edit ? toDateInput(txnDate(edit)) : draft?.date ?? preset?.date ?? toDateInput(new Date()));
+  const [note, setNote] = useState(edit?.note ?? draft?.note ?? preset?.note ?? "");
+  const [chosenLabels, setChosenLabels] = useState<string[]>(edit?.labels ?? draft?.labels ?? []);
+  const [fixed, setFixed] = useState(edit ? edit.expenseType === "fixed" : draft?.fixed ?? false);
+  const [repeat, setRepeat] = useState(draft?.repeat ?? false);
+  const [repeatEvery, setRepeatEvery] = useState<UpcomingBill["frequency"]>(draft?.repeatEvery ?? "monthly");
+  const [everyDays, setEveryDays] = useState(draft?.everyDays ?? String(DEFAULT_EVERY_DAYS));
+  const [autoPay, setAutoPay] = useState(draft?.autoPay ?? false);
   /** Invest entries: the holding the money went into ("" = none). */
-  const [investmentId, setInvestmentId] = useState(edit?.investmentId ?? "");
+  const [investmentId, setInvestmentId] = useState(
+    edit?.investmentId ?? (draft && investments.some((i) => i.id === draft.investmentId) ? draft.investmentId : ""),
+  );
+
+  // A new entry is kept as you go, so closing without saving doesn't lose it.
+  /** Saved, or started over: stop keeping it. */
+  const finished = useRef(false);
+  /** A draft was brought back or kept this time, so emptying the form clears it. */
+  const kept = useRef(!!draft);
+  useEffect(() => {
+    if (edit || !uid || finished.current) return;
+    const today = toDateInput(new Date());
+    const d: EntryDraft = {
+      uid,
+      savedAt: Date.now(),
+      mode,
+      amount,
+      category,
+      categoryChosen,
+      accountId,
+      accountChosen,
+      toAccountId,
+      date: date === today ? null : date,
+      note,
+      labels: chosenLabels,
+      fixed,
+      repeat,
+      repeatEvery,
+      everyDays,
+      autoPay,
+      investmentId,
+    };
+    if (draftWorthKeeping(d)) {
+      writeDraft(d);
+      kept.current = true;
+    } else if (kept.current) clearDraft();
+  }, [edit, uid, mode, amount, category, categoryChosen, accountId, accountChosen, toAccountId, date, note, chosenLabels, fixed, repeat, repeatEvery, everyDays, autoPay, investmentId]);
+  const startFresh = () => {
+    finished.current = true;
+    clearDraft();
+    onFresh();
+  };
   const [newLabel, setNewLabel] = useState("");
   // The categories picked most show; the rest fold away behind More.
   const history = useCategoryHistory();
@@ -312,6 +371,10 @@ function EntryFormBody({
           await addUpcomingBill(recurringFromEntry(entry, { frequency: repeatEvery, everyDays: days, autoPay }));
         }
       }
+      if (!edit) {
+        finished.current = true;
+        clearDraft();
+      }
       useAppStore.getState().showToast(edit ? "Changes saved" : "Saved");
       onDone();
     } catch (e) {
@@ -340,6 +403,15 @@ function EntryFormBody({
 
   return (
     <div>
+      {draft && (
+        <div className="animate-fade mb-4 flex items-center gap-2 rounded-xl bg-accent-bg py-1.5 pl-3 pr-1.5 text-[13px] text-accent">
+          <History className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 leading-snug">Picked up your unsaved entry</span>
+          <button type="button" onClick={startFresh} className="shrink-0 rounded-full px-2.5 py-1.5 font-semibold transition-colors hover:bg-surface active:bg-surface">
+            Start fresh
+          </button>
+        </div>
+      )}
       {preset?.notice && (
         <p
           className={cx(

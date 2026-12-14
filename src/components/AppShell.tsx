@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, PieChart, Repeat, Settings, Plus, Sun, Moon } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, House, ListChecks, PieChart, Repeat, Settings, Plus, Sun, Moon } from "lucide-react";
 import { isCurrentMonth, useAppStore } from "../lib/store";
 import { monthLabel } from "../lib/format";
 import { useAutoPayments, useAutoTopUps, useDailyPayments, useLaterEntriesToDue, useLiveMetalPrices } from "../lib/hooks";
@@ -14,7 +14,8 @@ import { PullToRefresh } from "./PullToRefresh";
 import { Toast } from "./Toast";
 
 const NAV = [
-  { to: "/", label: "This month", short: "Month", icon: CalendarDays },
+  { to: "/", label: "Home", short: "Home", icon: House },
+  { to: "/month", label: "This month", short: "Month", icon: CalendarDays },
   { to: "/entries", label: "Entries", short: "Entries", icon: ListChecks },
   { to: "/subscriptions", label: "Subscriptions", short: "Subs", icon: Repeat },
   { to: "/wealth", label: "Wealth", short: "Wealth", icon: PieChart },
@@ -49,7 +50,8 @@ const TOP_BAR_AFTER_PX = 56;
 
 /** The slim bar's title for a page, and whether it changes month (This month, Entries). */
 function topBarFor(pathname: string): { title: string; overline?: string; months: boolean } | null {
-  if (pathname === "/") return { title: "", months: true };
+  if (pathname === "/") return { title: "Home", months: false };
+  if (pathname.startsWith("/month")) return { title: "", months: true };
   if (pathname.startsWith("/entries")) return { title: "", overline: "Entries", months: true };
   if (pathname.startsWith("/subscriptions")) return { title: "Subscriptions", months: false };
   if (pathname.startsWith("/wealth")) return { title: "Wealth", months: false };
@@ -111,8 +113,26 @@ function TopBar({ pathname }: { pathname: string }) {
   );
 }
 
-/** How far you scroll one way before the tab bar tucks away or comes back. */
-const TUCK_TURN_PX = 12;
+/** How far you keep scrolling down the page before the tab bar tucks away, and up before it comes back. */
+const TUCK_HIDE_PX = 56;
+const TUCK_SHOW_PX = 28;
+/**
+ * The tab bar's motion: it eases away and fades only at the end; it glides
+ * back a touch slower, so you see it coming. Add shrinks just after the bar
+ * starts to go and grows back as it returns.
+ */
+const EASE_AWAY = "cubic-bezier(0.4, 0, 0.2, 1)";
+const EASE_BACK = "cubic-bezier(0.22, 1, 0.36, 1)";
+const BAR_MOTION = {
+  away: `transform 520ms ${EASE_AWAY}, opacity 320ms ease 200ms`,
+  back: `transform 580ms ${EASE_BACK}, opacity 280ms ease`,
+};
+const ADD_MOTION = {
+  away: `height 460ms ${EASE_AWAY} 140ms, padding 460ms ${EASE_AWAY} 140ms, transform 150ms ease`,
+  back: `height 540ms ${EASE_BACK}, padding 540ms ${EASE_BACK}, transform 150ms ease`,
+};
+const ADD_ICON_MOTION = { away: `transform 460ms ${EASE_AWAY} 140ms`, back: `transform 540ms ${EASE_BACK}` };
+
 /** Near the top of a page the tab bar always shows. */
 const TUCK_BELOW_PX = 64;
 
@@ -145,8 +165,8 @@ function useTucked(pathname: string): [boolean, (tucked: boolean) => void] {
       }
       if (dy === 0) return;
       run = Math.sign(dy) === Math.sign(run) ? run + dy : dy;
-      if (run > TUCK_TURN_PX) set(true);
-      else if (run < -TUCK_TURN_PX) set(false);
+      if (run > TUCK_HIDE_PX) set(true);
+      else if (run < -TUCK_SHOW_PX) set(false);
     };
     window.addEventListener("scroll", scrolled, { passive: true });
     return () => window.removeEventListener("scroll", scrolled);
@@ -183,6 +203,7 @@ function PhoneTabs({
 }) {
   const { pathname } = useLocation();
   const [tucked, setTucked] = useTucked(pathname);
+  const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? null : tucked ? "away" : "back";
   const track = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState({ left: false, right: false });
 
@@ -227,9 +248,10 @@ function PhoneTabs({
         // Tabbing onto a tucked-away tab with the keyboard brings the bar back.
         onFocus={() => setTucked(false)}
         className={cx(
-          "dock min-w-0 max-w-md flex-1 rounded-full p-[5px] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+          "dock min-w-0 max-w-md flex-1 rounded-full p-[5px] will-change-transform",
           tucked ? "pointer-events-none translate-y-[calc(100%+48px)] opacity-0" : "pointer-events-auto",
         )}
+        style={{ transition: motion ? BAR_MOTION[motion] : "none" }}
       >
         <div
           ref={track}
@@ -280,11 +302,12 @@ function PhoneTabs({
         aria-label="Add entry"
         onClick={onAdd}
         className={cx(
-          "pointer-events-auto ml-auto flex shrink-0 origin-right items-center rounded-l-full bg-primary text-on-primary shadow-[var(--add-shadow)] transition-[height,padding,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95 motion-reduce:transition-none",
+          "pointer-events-auto ml-auto flex shrink-0 origin-right items-center rounded-l-full bg-primary text-on-primary shadow-[var(--add-shadow)] active:scale-95",
           tucked ? "h-11 pl-3.5 pr-[max(14px,calc(env(safe-area-inset-right)+10px))]" : "h-[54px] pl-[18px] pr-[max(20px,calc(env(safe-area-inset-right)+14px))]",
         )}
+        style={{ transition: motion ? ADD_MOTION[motion] : "none" }}
       >
-        <Plus className={cx("h-6 w-6 transition-transform duration-300 motion-reduce:transition-none", tucked && "scale-[0.84]")} strokeWidth={2.5} />
+        <Plus className={cx("h-6 w-6", tucked && "scale-[0.84]")} style={{ transition: motion ? ADD_ICON_MOTION[motion] : "none" }} strokeWidth={2.5} />
       </button>
     </nav>
   );
@@ -299,7 +322,7 @@ export default function AppShell() {
   // The year in review is opened from This month, so that tab stays lit.
   const { pathname } = useLocation();
   const onYear = pathname.startsWith("/year");
-  const lit = (to: string, isActive: boolean) => isActive || (to === "/" && onYear);
+  const lit = (to: string, isActive: boolean) => isActive || (to === "/month" && onYear);
   /** Tapping the tab you're already on takes you back to its top, as in iPhone apps. */
   const tapTab = (to: string) => (e: MouseEvent) => {
     if (pathname !== to) return;

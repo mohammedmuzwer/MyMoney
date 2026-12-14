@@ -48,7 +48,7 @@ export default function YearScreen() {
   return (
     <div>
       <header className="mb-5 flex items-center gap-1">
-        <IconButton label="Back to This month" onClick={() => navigate("/")}>
+        <IconButton label="Back to This month" onClick={() => navigate("/month")}>
           <ArrowLeft className="h-5 w-5" />
         </IconButton>
         <IconButton label="Previous year" onClick={() => go(year - 1)} disabled={year <= FIRST_YEAR}>

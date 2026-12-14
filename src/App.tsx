@@ -16,6 +16,7 @@ import { hideSplash, showSplash } from "./lib/splash";
 import { markSeen, shouldLock, useLockSettings } from "./lib/appLock";
 import AppShell from "./components/AppShell";
 import WelcomeScreen from "./screens/WelcomeScreen";
+import HomeScreen from "./screens/HomeScreen";
 import MonthScreen from "./screens/MonthScreen";
 import EntriesScreen from "./screens/EntriesScreen";
 import WealthScreen from "./screens/WealthScreen";
@@ -136,7 +137,8 @@ export default function App() {
     <BrowserRouter basename={import.meta.env.BASE_URL}>
       <Routes>
         <Route element={<AppShell />}>
-          <Route index element={<MonthScreen />} />
+          <Route index element={<HomeScreen />} />
+          <Route path="month" element={<MonthScreen />} />
           <Route path="entries" element={<EntriesScreen />} />
           <Route path="subscriptions" element={<SubscriptionsScreen />} />
           <Route path="wealth" element={<WealthScreen />} />

@@ -1,12 +1,12 @@
 import type { Account, AccountType, Budget, CategoryKind, CustomCategory, IncomeSource, Investment, Label, Loan, Transaction, UpcomingBill } from "./types";
 import { canonicalCategory, categoriesFor } from "./categories";
 import { isIncome, isInvestment, isSpending, summarize, txnDate } from "./entries";
-import { entryTypeForBill, isAutoDaily, isAutoPay, upcomingPayments, UPCOMING_DAYS, type BillInMonth } from "./bills";
+import { billsForMonth, cycleDays, entryTypeForBill, isAutoDaily, isAutoPay, isSubscriptionBill, monthlyEquivalent, upcomingPayments, UPCOMING_DAYS, type BillInMonth } from "./bills";
 import { safeToSpend } from "./safeToSpend";
 import { budgetFor, budgetLine, daysLeftInMonth, type BudgetLine } from "./budgetMath";
 import { comparisonFor, comparisonLabel } from "./trendMath";
 import { cardLimitLeft, gainOf, INVESTMENT_CATEGORY, investedIn, netWorthParts } from "./wealthMath";
-import { ACCOUNT_TYPE_LABEL, exactRupees, pct, rupees, shortDate } from "./format";
+import { ACCOUNT_TYPE_LABEL, exactRupees, ordinal, pct, rupees, shortDate } from "./format";
 
 /**
  * Ask My Money: questions about your own money, answered on this phone with
@@ -135,6 +135,13 @@ export type Intent =
   | "today"
   | "afford"
   | "budget"
+  | "trend"
+  | "forecast"
+  | "unusual"
+  | "recurring"
+  | "cut"
+  | "goal"
+  | "insights"
   | "help";
 
 export type CategoryRef = { name: string; kind: CategoryKind };
@@ -153,12 +160,24 @@ export type Question = {
   amount?: number;
   /** Income or investing words without a category: "average income". */
   money?: "income" | "invest";
+  /** Asks to see the entries themselves: "show them". */
+  list?: boolean;
+  /** Asks day by day: "daily spending this week". */
+  daily?: boolean;
+  /** An amount a month: "if I save ₹5,000 a month". */
+  monthly?: number;
+  /** Words read as others (typos): ["groceris", "groceries"]. */
+  fixes?: [string, string][];
+  /** Took what it's about, when or the question itself from the one before ("and last month?"). */
+  carried?: boolean;
 };
 
 export type AskContext = {
   accounts: Account[];
   categories: CustomCategory[];
   labels: Label[];
+  /** Words from your own entries (shop names, people): never taken for typos. */
+  known?: Set<string>;
 };
 
 /** Lower case, no punctuation, amounts as plain digits ("₹1,50,000" → "rs 150000"). */
@@ -285,9 +304,193 @@ const STOP = new Set(
     "summary recap review overview going doing " +
     "times time entries entry transactions transaction items item things stuff " +
     "please pls plz hi hello hey thanks thank about around roughly approx just only also too really " +
-    "safe use used left"
+    "safe use used left " +
+    "same one ones them they then but plus instead except excluding without why so ok okay now if else " +
+    "trend trends trending chart charts graph graphs plot history over time wise daily per " +
+    "forecast predict prediction projected projection expect expected estimate end rate pace track going run out likely " +
+    "unusual strange weird odd anomaly anomalies spike spikes surprise surprising suspicious double duplicate duplicates twice wrong mistake mistakes " +
+    "recurring repeat repeats repeating regular every " +
+    "cut cutting back reduce reducing less lower tips tip advice suggest suggestion suggestions improve " +
+    "long reach goal target need needed want collect build " +
+    "insight insights analyse analyze analysis stand stands out"
   ).split(" "),
 );
+
+/** Words never taken for typos of others ("early" isn't "yearly"). */
+const KEEP_WORDS = new Set(
+  "early later after before other others their there these those every never again still might maybe given gave taken sent send transfer transferred withdraw withdrew month's mother father sister brother friend friends house office water".split(" "),
+);
+
+/**
+ * Everyday Hindi and Tamil words for the commonest asks, in English letters,
+ * and words run together ("lastmonth").
+ */
+const PHRASES: [RegExp, string][] = [
+  [/ (last|this|next|past|previous)(week|month|year)s? /g, " $1 $2 "],
+  [/ howmuch /g, " how much "],
+  [/ (is|iss|yeh|ye) (mahine|mahina) /g, " this month "],
+  [/ (pichle|pichhle|pichla|pichhla|last) (mahine|mahina) /g, " last month "],
+  [/ (agle|agla) (mahine|mahina) /g, " next month "],
+  [/ (indha|intha|inda|inta) (maasam|masam|month) /g, " this month "],
+  [/ (pona|ponna|poana) (maasam|masam|month) /g, " last month "],
+  [/ (adutha|aduththa) (maasam|masam|month) /g, " next month "],
+  [/ (aaj|innaiku|innaikku|inniki|indru) /g, " today "],
+  [/ (nethu|netru|nethiku) /g, " yesterday "],
+  [/ (kitna|kitne|kitni|evlo|evalo|evvalavu|evalavu) /g, " how much "],
+  [/ (kharcha|kharche|selavu|selavaa) /g, " spent "],
+  [/ (bachat|semippu|semipu) /g, " saved "],
+];
+
+/** Words a question is read by, for spotting typos of them. */
+const ASK_WORDS = (
+  "spent spend spending expense expenses income salary earned earnings received invested investment investments saved savings " +
+  "average usually biggest largest highest expensive compare compared budget budgets balance balances worth wealth afford affordable " +
+  "upcoming overdue pending payment payments subscription subscriptions recurring repeat summary overview holdings portfolio " +
+  "loans outstanding month months week weeks year years today yesterday tomorrow previous where money total unusual " +
+  "forecast predict expect projected reduce trend chart graph history insights advice daily monthly weekly yearly " +
+  "january february march april june july august september october november december overall everything"
+).split(" ");
+
+/** How many edits (a letter added, dropped, changed or two swapped) turn `a` into `b`, stopping past `max`. */
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  const rows: number[][] = [Array.from({ length: b.length + 1 }, (_, j) => j)];
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(rows[i - 1][j] + 1, row[j - 1] + 1, rows[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, rows[i - 2][j - 2] + 1);
+      row.push(v);
+      best = Math.min(best, v);
+    }
+    if (best > max) return max + 1;
+    rows.push(row);
+  }
+  return rows[a.length][b.length];
+}
+
+/**
+ * The question with run-together words split, Hindi and Tamil words put in
+ * English, and typos of the words it's read by fixed ("groceris" → groceries).
+ * Words of five letters or more only, one slip (two from eight letters), and
+ * never your own words or a word that could go two ways.
+ */
+function tidy(t: string, ctx: AskContext): { text: string; fixes: [string, string][] } {
+  let s = ` ${t} `;
+  for (const [re, to] of PHRASES) s = s.replace(re, to);
+  s = numbersFromWords(s.replace(/\s+/g, " "));
+  const vocab = new Set(ASK_WORDS);
+  const add = (name: string) => normalize(name).split(" ").forEach((w) => w.length >= 4 && !GENERIC_ACCOUNT_WORDS.has(w) && vocab.add(w));
+  for (const kind of ["expense", "bill", "income", "invest"] as CategoryKind[]) for (const c of categoriesFor(kind, ctx.categories)) if (c.name !== "Other") add(c.name);
+  for (const [phrase] of SYNONYMS) add(phrase);
+  for (const a of ctx.accounts) add(a.name);
+  for (const l of ctx.labels) add(l.name);
+  const fixes: [string, string][] = [];
+  const words = s
+    .trim()
+    .split(" ")
+    .map((w) => {
+      if (w.length < 4 || !/^[a-z]+$/.test(w) || vocab.has(w) || STOP.has(w) || KEEP_WORDS.has(w) || ctx.known?.has(w)) return w;
+      const max = w.length >= 8 ? 2 : 1;
+      let best: string[] = [];
+      let bestD = max + 1;
+      for (const v of vocab) {
+        // Four letters: only a letter left out ("spnd") or two swapped ("fule"), never one changed ("wife" isn't "wifi").
+        if (w.length === 4 && !(v.length === 5 || (v.length === 4 && [...w].sort().join("") === [...v].sort().join("")))) continue;
+        const d = editDistance(w, v, max);
+        if (d < bestD) [best, bestD] = [[v], d];
+        else if (d === bestD && d <= max) best.push(v);
+      }
+      // Two ways to read it: leave it, unless they're forms of one word (month, months).
+      if (!best.length || (best.length > 1 && !best.every((v) => v.slice(0, 4) === best[0].slice(0, 4)))) return w;
+      const to = best.sort((x, y) => x.length - y.length)[0];
+      fixes.push([w, to]);
+      return to;
+    });
+  return { text: words.join(" "), fixes };
+}
+
+const SMALL_NUMBERS: Record<string, number> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+const NUMBER_SCALES: Record<string, number> = { thousand: 1e3, lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, crore: 1e7, crores: 1e7 };
+const hasWord = (o: Record<string, number>, k: string | undefined) => k !== undefined && Object.prototype.hasOwnProperty.call(o, k);
+/** What a spoken number can be a number of, when it has no "thousand" or "lakh" in it: "three months". */
+const COUNTED = /^(days?|weeks?|months?|years?|rs|rupees?)$/;
+
+/**
+ * Numbers said in words, as voice typing often leaves them, put in figures:
+ * "one lakh" → ₹1,00,000, "two and a half lakh", "fifty thousand",
+ * "one point five lakh", "last three months". A lone "one" ("the biggest
+ * one", "one card") is left alone.
+ */
+function numbersFromWords(s: string): string {
+  const w = s.trim().split(" ");
+  const out: string[] = [];
+  let i = 0;
+  while (i < w.length) {
+    let j = i;
+    let total = 0;
+    let group = 0;
+    let words = 0;
+    let scales = 0;
+    let hundred = false;
+    const isNum = (x = "") => hasWord(SMALL_NUMBERS, x) || hasWord(NUMBER_SCALES, x) || x === "hundred" || /^\d+(\.\d+)?$/.test(x);
+    // "a lakh", "half a lakh"
+    if ((w[j] === "a" || w[j] === "an") && (hasWord(NUMBER_SCALES, w[j + 1]) || w[j + 1] === "hundred")) {
+      group = 1;
+      words += 1;
+      j += 1;
+    } else if (w[j] === "half" && w[j + 1] === "a" && hasWord(NUMBER_SCALES, w[j + 2])) {
+      group = 0.5;
+      words += 1;
+      j += 2;
+    }
+    for (; j < w.length; j++) {
+      const x = w[j];
+      if (hasWord(SMALL_NUMBERS, x)) {
+        group += SMALL_NUMBERS[x];
+        words += 1;
+      } else if (/^\d+(\.\d+)?$/.test(x) && group === 0) {
+        group = Number(x);
+      } else if (x === "hundred") {
+        group = (group || 1) * 100;
+        hundred = true;
+        words += 1;
+      } else if (hasWord(NUMBER_SCALES, x)) {
+        total += (group || 1) * NUMBER_SCALES[x];
+        group = 0;
+        scales += 1;
+      } else if (x === "point" && j > i && /^(\d|zero|one|two|three|four|five|six|seven|eight|nine)$/.test(w[j + 1] ?? "")) {
+        const d = w[j + 1];
+        group += (/^\d$/.test(d) ? Number(d) : SMALL_NUMBERS[d]) / 10;
+        words += 1;
+        j += 1;
+      } else if (x === "and" && j > i && w[j + 1] === "a" && w[j + 2] === "half") {
+        group += 0.5;
+        j += 2;
+      } else if (x === "and" && j > i && isNum(w[j + 1])) {
+        continue;
+      } else break;
+    }
+    const value = total + group;
+    const amount = scales > 0 || hundred;
+    // Only what was said in words: "1.5 lakh" is read as it is.
+    if (j > i && (words > 0 || scales > 1) && (amount || COUNTED.test(w[j] ?? ""))) {
+      if (amount && out[out.length - 1] !== "rs") out.push("rs");
+      out.push(String(Math.round(value * 100) / 100));
+      i = j;
+    } else {
+      out.push(w[i]);
+      i += 1;
+    }
+  }
+  return ` ${out.join(" ")} `;
+}
 
 /** Removes what `re` matches (once) from the text, returning the match. */
 function cut(state: { rest: string }, re: RegExp): RegExpExecArray | null {
@@ -299,7 +502,7 @@ function cut(state: { rest: string }, re: RegExp): RegExpExecArray | null {
   return m;
 }
 
-const LEAD = "(?:(?:in|on|for|during|over|of|from|since) )?(?:the )?";
+const LEAD = "(?:(?:in|on|for|during|over|of|from|since|by|before|till|until) )?(?:the )?";
 
 /** The period a question names, taking it out of the text. */
 function readPeriod(state: { rest: string }, now: Date, ahead: boolean, skipYears: boolean): Period | null {
@@ -326,6 +529,11 @@ function readPeriod(state: { rest: string }, now: Date, ahead: boolean, skipYear
     }
     if (n === 1) return yearPeriod(next ? y + 1 : y - 1, now);
     return { from: new Date(y - (n - 1), 0, 1), to: new Date(y + 1, 0, 1), label: `in the last ${n} years`, unit: "months", current: true, asked: true };
+  }
+  // Looking ahead: "in 6 months", "within a year".
+  if (ahead && (x = cut(state, / (?:in|within) (\d{1,3}|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve) (months?|years?) /))) {
+    const n = Math.max(1, count(x[1])) * (x[2].startsWith("year") ? 12 : 1);
+    return { from: today, to: new Date(y, m + n, now.getDate()), label: `in ${plural(n, "month")}`, unit: "months", current: true, asked: true };
   }
   if ((x = cut(state, new RegExp(` ${LEAD}(last|previous|past|next|coming|this|current) (week|month|year) `)))) {
     const step = x[1] === "next" || x[1] === "coming" ? 1 : x[1] === "this" || x[1] === "current" ? 0 : -1;
@@ -384,7 +592,11 @@ function readAccount(state: { rest: string }, accounts: Account[]): Account | un
     const name = normalize(a.name);
     if (!name) continue;
     const first = name.split(" ")[0];
-    const phrase = phraseRe(name).test(state.rest) ? name : first.length >= 3 && !GENERIC_ACCOUNT_WORDS.has(first) && phraseRe(first).test(state.rest) ? first : null;
+    const phrase = phraseRe(name).test(state.rest)
+      ? name
+      : first.length >= 3 && !GENERIC_ACCOUNT_WORDS.has(first) && !STOP.has(first) && phraseRe(first).test(state.rest)
+        ? first
+        : null;
     if (phrase && (!best || phrase.length > best.phrase.length)) best = { a, phrase };
   }
   if (!best) return undefined;
@@ -416,19 +628,40 @@ const has = (text: string, re: RegExp) => re.test(` ${text} `);
 function intentFromWords(t: string): Intent | "affordish" | null {
   if (!t || has(t, /^ (help|hi|hello|hey|what can you do|what can i ask)\b/)) return "help";
   if (has(t, / net ?worth | how (rich|wealthy) /)) return "worth";
+  if (
+    has(
+      t,
+      / how long | how many (months|years) | when (can|will|could|would|do|shall) i (have|reach|save|afford|get|buy|be able) | sav(e|ing) (up )?(for|towards?) | to (reach|collect|build up) | how much (should|do|must|would|will) i (need to )?save | (a|per|each|every) month to (save|reach|collect|get|have) | save (up )?(rs )?\d| (my )?(savings? )?(goal|target) /,
+    )
+  )
+    return "goal";
+  if (has(t, / (where|how|what) (can|could|should|do|would) i (cut|save|reduce|spend less|trim) | cut (back|down|costs?|spending|expenses?) | reduce (my )?(spending|expenses?|costs?) | spend less | save more | tips? | advice | suggest\w* /))
+    return "cut";
+  if (has(t, / insights? | analy[sz]\w* | how am i doing | health ?check | check ?up | (anything|what) (should i|i should) know | review my | stands? out /)) return "insights";
+  if (
+    has(
+      t,
+      / unusual | strange | weird | odd | anomal\w* | out of (the )?ordinary | spikes? | surpris\w* | suspicious | (double|duplicate)d? | duplicates | (charged|paid|entered|logged|added) twice | anything (wrong|off|odd|strange) | mistakes? /,
+    )
+  )
+    return "unusual";
   if (has(t, / budgets? | over ?spen\w* | overbudget /)) return "budget";
   if (has(t, / (owe|owed) on (my )?(credit )?cards? | (card|credit) limit | in (my )?(accounts?|bank|wallet|hand) | cash in hand /)) return "balance";
-  if (has(t, / afford | can i (buy|spend|pay|get|take|withdraw|purchase|go for|use) | enough (money )?(for|to) | ok to (spend|buy) | should i (buy|spend) /)) return "affordish";
+  if (has(t, / afford(able)? | can i (buy|spend|pay|get|take|withdraw|purchase|go for|use) | enough (money )?(for|to) | ok to (spend|buy) | should i (buy|spend) /)) return "affordish";
   if (has(t, / safe to spend | left to spend | spend (per|a|each) day | daily (limit|budget|allowance) /)) return "today";
   if (has(t, / debts? | outstanding | loans? (left|balance|remaining|pending|outstanding) | (owe|owed) on (my )?loans? | how much loan | left on (my )?loans? /)) return "loans";
   if (has(t, / (holdings?|portfolio) | investments? (worth|value) | worth of (my )?investments? /)) return "holdings";
   const spendVerb = has(t, / (spent|spend|spending|paid|did i pay|bought|cost|costs|expenses?|purchased?) /);
   if (has(t, / due | upcoming | (left|still|have|need|yet|got) to pay | to be paid | pending | overdue | unpaid | coming up | next (bill|payment|emi|due)s? | remind/)) return "due";
-  if (!spendVerb && has(t, / (bills?|emis?|payments?|subscriptions?|renewals?) /)) return "due";
+  if (!spendVerb && has(t, / subscriptions? | recurring | repeat\w* | regular (payments?|expenses?|bills?|spends?) | (every|each) month i pay | i pay (every|each) month /)) return "recurring";
+  if (!spendVerb && has(t, / (bills?|emis?|payments?|renewals?) /)) return "due";
+  if (has(t, / forecast\w* | predict\w* | projected | projection | expect\w* | estimat\w* | at this (rate|pace) | month ?end | end of (the )?month | by the end | will i (spend|have|end|be|run) | how much will | going to (spend|end) | on track to | run out /))
+    return "forecast";
   if (has(t, / worth | wealth | total assets /)) return "worth";
   if (has(t, / balances? | how much (money )?(do i have|have i got|i have|is there|is in|is left in|left in) | my accounts? /)) return "balance";
-  if (has(t, / summary | recap | review | overview | how (did|was|is) .*(go|going|look|looking) | how am i doing /)) return "recap";
-  if (has(t, / compare\w* | vs | versus | than (last|usual|before|previous|normal) | (more|less) than | increas\w* | decreas\w* | (going|gone|went) (up|down) | trend\w* /)) return "compare";
+  if (has(t, / summary | recap | review | overview | how (did|was|is) .*(go|going|look|looking) /)) return "recap";
+  if (has(t, / trend\w* | over time | month (by|on|to) month | month ?wise | by month | charts? | graphs? | plot | history | day by day | by day | daily (spend\w*|expenses?) | spending (each|every|per) day /)) return "trend";
+  if (has(t, / compare\w* | vs | versus | than (last|usual|before|previous|normal) | (more|less) than | increas\w* | decreas\w* | (going|gone|went) (up|down) |^ why | why (so|is|did|has|have|was|are|the) /)) return "compare";
   if (has(t, / average | avg | usually | normally | typical\w* | (per|a|each|every) month | monthly /)) return "average";
   if (has(t, / where (did|does|has|have|is|do) (all )?(my |the )?money | money (go|gone|went) | where did .* go | top (\d+ )?(spend\w*|categor\w*|expenses?) | (spend|spent|spending) (the )?most | most (money )?(on|spent) | break ?down | by category | category wise | which categor/)) return "top";
   if (has(t, / biggest | largest | highest | most expensive | costliest | max(imum)? /)) return "biggest";
@@ -439,14 +672,79 @@ function intentFromWords(t: string): Intent | "affordish" | null {
   return null;
 }
 
-/** Reads a question into what it asks, when and about what. */
-export function parseQuestion(text: string, ctx: AskContext, now = new Date()): Question {
-  const t = normalize(text);
+/** "₹5,000 a month", taken out of the text. */
+function readMonthly(state: { rest: string }): number | undefined {
+  const x = cut(state, / (?:(?:rs|inr) )?(\d+(?:\.\d+)?) ?(k|thousand|l|lakhs?|lacs?)?(?: (?:rs|rupees?))? (?:a|per|each|every) month /);
+  if (!x) return undefined;
+  const mult = !x[2] ? 1 : x[2] === "k" || x[2] === "thousand" ? 1e3 : 1e5;
+  const n = Number(x[1]) * mult;
+  return n > 0 ? n : undefined;
+}
+
+type Part = "when" | "what" | "where";
+
+/** What each kind of question uses: when, about what (categories, a label, words) and where (an account). */
+const USES: Record<Intent, Part[]> = {
+  spent: ["when", "what", "where"],
+  income: ["when", "what", "where"],
+  invested: ["when", "what", "where"],
+  saved: ["when"],
+  top: ["when", "where"],
+  biggest: ["when", "what", "where"],
+  average: ["what", "where"],
+  compare: ["when", "what", "where"],
+  recap: ["when"],
+  due: ["when", "what", "where"],
+  balance: ["where"],
+  holdings: ["what"],
+  loans: [],
+  worth: [],
+  today: [],
+  afford: [],
+  budget: ["when", "what"],
+  trend: ["when", "what", "where"],
+  forecast: ["what", "where"],
+  unusual: ["when", "what"],
+  recurring: [],
+  cut: [],
+  goal: [],
+  insights: [],
+  help: [],
+};
+
+/** Starts like a follow-up: "and last month?", "what about fuel?", "only SBI". */
+const FOLLOW_LEAD = /^ (and|what about|how about|same for|same|only|just|but|also|then|so|ok|okay|now|plus|instead|vs|versus|compared to|excluding|except|without) /;
+/** Points back at the last answer: "compare it", "show them". */
+const POINTS_BACK = / (it|that|those|them|these|same|ones?) /;
+/** Asks for all of it again: "and overall?" */
+const ALL_OF_IT = / (overall|in total|everything|all categories|all of it|altogether|in all) /;
+const ALL_ACCOUNTS = / (all|every) (my )?accounts? /;
+/** Asks to see the entries themselves. */
+const LIST_WORDS = / (show|list|see|give|which|what) (me )?(them|those|these|the entries|entries|transactions|items|ones|details|each one|all of them) | details /;
+const DAILY_WORDS = / day by day | by day | (each|every|per) day | daily /;
+
+/** The kind of money a question is about, from its intent (and categories for spending ones). */
+const flowFor = (intent: Intent, categories: CategoryRef[], money?: Question["money"]): Flow => {
+  if (intent === "income") return "income";
+  if (intent === "invested" || intent === "holdings") return "invest";
+  const kind = categories[0]?.kind;
+  if (kind) return kind === "income" ? "income" : kind === "invest" ? "invest" : "spending";
+  return money ?? "spending";
+};
+
+/**
+ * Reads a question into what it asks, when and about what. Given the question
+ * before, a follow-up ("and last month?", "what about fuel?", "only SBI",
+ * "biggest one?") keeps what it doesn't say from that one.
+ */
+export function parseQuestion(text: string, ctx: AskContext, now = new Date(), prev?: Question): Question {
+  const { text: t, fixes } = tidy(normalize(text), ctx);
   const state = { rest: ` ${t} ` };
   const words = intentFromWords(t);
-  const ahead = words === "due";
-  const period = readPeriod(state, now, ahead, words === "affordish");
-  const amount = readAmount(state, words === "affordish");
+  const ahead = words === "due" || words === "goal" || words === "forecast";
+  const monthly = words === "goal" ? readMonthly(state) : undefined;
+  const period = readPeriod(state, now, ahead, words === "affordish" || words === "goal");
+  const amount = readAmount(state, words === "affordish" || words === "goal");
   const account = readAccount(state, ctx.accounts);
   let label: string | undefined;
   for (const l of ctx.labels) {
@@ -483,8 +781,10 @@ export function parseQuestion(text: string, ctx: AskContext, now = new Date()): 
   else intent = "help";
 
   const money = has(t, / (earn\w*|income|salary|received|came in) /) ? "income" : has(t, / invest\w* /) ? "invest" : undefined;
+  const list = has(t, LIST_WORDS);
+  const daily = has(t, DAILY_WORDS);
 
-  return {
+  const q: Question = {
     text,
     intent,
     money,
@@ -495,13 +795,88 @@ export function parseQuestion(text: string, ctx: AskContext, now = new Date()): 
     label,
     search,
     amount,
+    ...(list ? { list } : {}),
+    ...(daily ? { daily } : {}),
+    ...(monthly ? { monthly } : {}),
+    ...(fixes.length ? { fixes } : {}),
   };
+  return prev ? followOn(q, prev, t, words, now, !!period) : q;
 }
+
+/**
+ * A follow-up keeps what it doesn't say from the question before: the
+ * question itself when it only names something new ("and fuel?"), and when,
+ * what and where, if they fit. A question that stands alone is left as it is.
+ */
+function followOn(q: Question, prev: Question, t: string, words: ReturnType<typeof intentFromWords>, now: Date, namedWhen: boolean): Question {
+  if (prev.intent === "help" || words === "help") return q;
+  const named: Record<Part, boolean> = {
+    when: namedWhen,
+    what: q.categories.length > 0 || !!q.label || !!q.search,
+    where: !!q.account || !!q.accountType,
+  };
+  const parts = (Object.keys(named) as Part[]).filter((k) => named[k]);
+  const clearWhat = has(t, ALL_OF_IT);
+  const clearWhere = has(t, ALL_ACCOUNTS);
+  const wordCount = t.split(" ").filter(Boolean).length;
+  const follows =
+    has(t, FOLLOW_LEAD) ||
+    has(t, POINTS_BACK) ||
+    clearWhat ||
+    (words === null && parts.length === 1) ||
+    (words !== null && parts.length === 0 && wordCount <= 2) ||
+    (!!q.list && parts.length === 0);
+  if (!follows) return q;
+
+  const out: Question = { ...q };
+  let carried = false;
+  if (words === null) {
+    // Ask the same again, about what's new, if that question uses it ("due" only looks ahead).
+    const past = namedWhen && q.period.to <= dayStart(now);
+    const fits = parts.every((k) => USES[prev.intent].includes(k)) && !(prev.intent === "due" && past);
+    if (fits) {
+      const totalsLike = prev.intent === "spent" || prev.intent === "income" || prev.intent === "invested";
+      const kind = q.categories[0]?.kind;
+      out.intent = totalsLike && kind ? (kind === "income" ? "income" : kind === "invest" ? "invested" : "spent") : prev.intent;
+      carried = true;
+    } else if (q.intent === "help") {
+      const flow = flowFor(prev.intent, prev.categories, prev.money);
+      out.intent = flow === "income" ? "income" : flow === "invest" ? "invested" : "spent";
+      carried = true;
+    }
+  }
+  // Only between questions of a kind: what was spent and earned, or the same question again.
+  if (out.intent !== prev.intent && !(LOOKS_AT_ENTRIES.has(out.intent) && LOOKS_AT_ENTRIES.has(prev.intent))) return carried ? { ...out, carried } : out;
+  const uses = USES[out.intent];
+  if (!named.when && uses.includes("when") && prev.period.asked) {
+    out.period = prev.period;
+    carried = true;
+  }
+  const prevWhat = prev.categories.length > 0 || !!prev.label || !!prev.search;
+  if (!named.what && !clearWhat && prevWhat && uses.includes("what") && flowFor(out.intent, prev.categories, out.money ?? prev.money) === flowFor(prev.intent, prev.categories, prev.money)) {
+    out.categories = prev.categories;
+    out.label = prev.label;
+    out.search = prev.search;
+    carried = true;
+  }
+  if (!named.where && !clearWhere && uses.includes("where") && (prev.account || prev.accountType)) {
+    out.account = prev.account;
+    out.accountType = prev.accountType;
+    carried = true;
+  }
+  if (!out.money && !named.what && prev.money && flowFor(out.intent, [], prev.money) === flowFor(prev.intent, prev.categories, prev.money)) out.money = prev.money;
+  return carried ? { ...out, carried } : out;
+}
+
+/** Questions about what was spent, earned and invested: a follow-up can move between them. */
+const LOOKS_AT_ENTRIES = new Set<Intent>(["spent", "income", "invested", "saved", "top", "biggest", "average", "compare", "trend", "forecast", "unusual", "budget", "recap"]);
 
 // ─── What to read ─────────────────────────────────
 
 /** How far back the average looks: the six whole months before this one. */
 export const AVERAGE_MONTHS = 6;
+/** How far back "your usual" looks for a month's pace: the three whole months before it. */
+export const HISTORY_MONTHS = 3;
 
 const union = (a: { from: Date; to: Date }, b: { from: Date; to: Date } | null) =>
   b ? { from: a.from < b.from ? a.from : b.from, to: a.to > b.to ? a.to : b.to } : a;
@@ -528,10 +903,20 @@ export function rangeFor(q: Question, now = new Date()): { from: Date; to: Date 
     case "budget":
       return q.intent === "budget" && q.period.asked ? union(q.period, monthPeriod(y, m, now)) : monthPeriod(y, m, now);
     case "average":
+    case "recurring":
+    case "goal":
+    case "insights":
       return { from: new Date(y, m - AVERAGE_MONTHS, 1), to: new Date(y, m + 1, 1) };
+    case "forecast":
+    case "cut":
+      return union({ from: new Date(y, m - HISTORY_MONTHS, 1), to: new Date(y, m + 1, 1) }, q.period.asked ? q.period : null);
+    case "unusual":
+      return { from: new Date(q.period.from.getFullYear(), q.period.from.getMonth() - AVERAGE_MONTHS, 1), to: q.period.to };
+    case "trend":
+      return trendSpan(q, now);
     case "recap": {
       const p = recapPeriod(q.period, now);
-      return { from: new Date(p.from.getFullYear(), p.from.getMonth() - 1, 1), to: p.to };
+      return { from: new Date(p.from.getFullYear(), p.from.getMonth() - HISTORY_MONTHS, 1), to: p.to };
     }
     case "spent":
     case "income":
@@ -549,6 +934,30 @@ const compareablePeriod = (p: Period, now: Date) => (p.unit === "day" || p.unit 
 /** A recap is of a month: the one asked about, or this one. */
 const recapPeriod = (p: Period, now: Date) => (p.unit === "month" ? p : monthPeriod(now.getFullYear(), now.getMonth(), now, false));
 
+/** Trends past this many days go month by month. */
+const MAX_DAY_BARS = 62;
+/** Months a trend shows when none are named, this one included. */
+const TREND_MONTHS = 6;
+
+/**
+ * What a trend covers, and whether day by day: a week, a run of days or one
+ * month goes by day; a run of months or a year, month by month; nothing named,
+ * the last six months (or this month by day, asked "daily").
+ */
+function trendSpan(q: Question, now: Date): { from: Date; to: Date; byDay: boolean } {
+  const p = q.period;
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const end = addDays(dayStart(now), 1);
+  if (!p.asked) return q.daily ? { from: new Date(y, m, 1), to: end, byDay: true } : { from: new Date(y, m - (TREND_MONTHS - 1), 1), to: new Date(y, m + 1, 1), byDay: false };
+  const to = p.to < end ? p.to : end;
+  const days = Math.round((to.getTime() - p.from.getTime()) / 86_400_000);
+  const byDay = (p.unit === "day" || p.unit === "week" || p.unit === "days" || p.unit === "month") && days <= MAX_DAY_BARS;
+  // A single day is shown as its week.
+  if (p.unit === "day") return { from: weekStart(p.from), to: addDays(weekStart(p.from), 7) < end ? addDays(weekStart(p.from), 7) : end, byDay: true };
+  return { from: byDay ? p.from : new Date(p.from.getFullYear(), p.from.getMonth(), 1), to: byDay ? to : p.to, byDay };
+}
+
 // ─── Answers ──────────────────────────────────────
 
 export type AnswerRow = {
@@ -557,9 +966,36 @@ export type AnswerRow = {
   amount: number;
   sign?: "+" | "−";
   tone?: "income" | "expense" | "invest" | "neutral" | "warning";
+  /** Its share of the biggest or the whole, 0–1, drawn as a bar under it. */
+  share?: number;
 };
 
-export type RecapPoint = { tone: "good" | "warn" | "info"; icon: "down" | "up" | "due" | "kept" | "budget" | "big" | "spent"; text: string };
+export type RecapPoint = {
+  tone: "good" | "warn" | "info";
+  icon: "down" | "up" | "due" | "kept" | "budget" | "big" | "spent" | "double" | "repeat" | "forecast" | "idea" | "goal";
+  text: string;
+};
+
+export type ChartBar = {
+  /** Under the bar: "Nov", "7". */
+  label: string;
+  value: number;
+  /** Expected on top of the value: the rest of a month still going. */
+  extra?: number;
+  /** Today, or the month you're in. */
+  on?: boolean;
+  /** Read out and shown when picked: "November: ₹12,000". */
+  title: string;
+};
+
+export type Chart = {
+  bars: ChartBar[];
+  tone: "expense" | "income" | "invest";
+  /** A level across the bars: the usual or the average. */
+  line?: { value: number; label: string };
+  /** What the expected part of a bar means, for its key. */
+  extraLabel?: string;
+};
 
 export type Answer = {
   text: string;
@@ -570,6 +1006,7 @@ export type Answer = {
   /** Matching entries beyond those shown. */
   more?: number;
   points?: RecapPoint[];
+  chart?: Chart;
   /** Questions to ask next. */
   followUps: string[];
 };
@@ -651,15 +1088,64 @@ const byCategoryRows = (list: Transaction[], tone: AnswerRow["tone"], total: num
   return [...map.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, top)
-    .map(([name, amount]) => ({ label: name, sub: total > 0 ? `${pct(amount, total)}% of it` : undefined, amount: cents(amount), tone }));
+    .map(([name, amount]) => ({ label: name, sub: total > 0 ? `${pct(amount, total)}% of it` : undefined, amount: cents(amount), tone, share: total > 0 ? amount / total : 0 }));
 };
+
+const toneOf = (flow: Flow): Chart["tone"] => (flow === "income" ? "income" : flow === "invest" ? "invest" : "expense");
+
+const sameDay = (a: Date, b: Date) => dayStart(a).getTime() === dayStart(b).getTime();
+
+/** Each month's total from `first` to `last` (inclusive), oldest first. */
+function monthBars(list: Transaction[], first: Date, last: Date, now: Date): ChartBar[] {
+  const bars: ChartBar[] = [];
+  for (let d = new Date(first.getFullYear(), first.getMonth(), 1); d <= last && bars.length < 24; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+    const mp = monthPeriod(d.getFullYear(), d.getMonth(), now, false);
+    const v = sum(list.filter((t) => inPeriod(t, mp)));
+    bars.push({ label: d.toLocaleDateString("en-IN", { month: "short" }), value: v, on: mp.current, title: `${monthName(d.getFullYear(), d.getMonth(), now)}${mp.current ? " so far" : ""}: ${rupees(v)}` });
+  }
+  return bars;
+}
+
+/** Each day's total from `from` up to `to` (excluded) or today, whichever is first. */
+function dayBars(list: Transaction[], from: Date, to: Date, now: Date): ChartBar[] {
+  const end = addDays(dayStart(now), 1);
+  const stop = to < end ? to : end;
+  const week = Math.round((stop.getTime() - dayStart(from).getTime()) / 86_400_000) <= 7;
+  const bars: ChartBar[] = [];
+  for (let d = dayStart(from); d < stop; d = addDays(d, 1)) {
+    const v = sum(list.filter((t) => inPeriod(t, { from: d, to: addDays(d, 1) })));
+    bars.push({
+      label: week ? d.toLocaleDateString("en-IN", { weekday: "short" }) : String(d.getDate()),
+      value: v,
+      on: sameDay(d, now),
+      title: `${d.toLocaleDateString("en-IN", { weekday: "short" })} ${dateText(d, now)}: ${rupees(v)}`,
+    });
+  }
+  return bars;
+}
+
+/** The months before year/month (up to `count`, oldest first) with anything logged: before you started there's nothing to go by. */
+function loggedMonths(entries: Transaction[], year: number, month: number, count: number, now: Date): Period[] {
+  const out: Period[] = [];
+  for (let k = count; k >= 1; k--) {
+    const mp = monthPeriod(year, month - k, now, false);
+    if (entries.some((t) => inPeriod(t, mp))) out.push(mp);
+  }
+  return out;
+}
+
+/** "Sep–Nov", or "November" for one. */
+const monthsText = (months: Period[], now: Date) =>
+  months.length === 1
+    ? monthName(months[0].from.getFullYear(), months[0].from.getMonth(), now)
+    : `${monthName(months[0].from.getFullYear(), months[0].from.getMonth(), now, "short")}–${monthName(months[months.length - 1].from.getFullYear(), months[months.length - 1].from.getMonth(), now, "short")}`;
 
 const newestFirst = (list: Transaction[]) => [...list].sort((a, b) => txnDate(b).getTime() - txnDate(a).getTime());
 
 const SHOW_ENTRIES = 6;
 
-/** The first words of a follow-up for a period: "Food last month". */
-const periodWords = (p: Period) => (p.label.startsWith("in ") ? p.label.slice(3) : p.label);
+/** The first words of a follow-up for a period: "Food last month", "Food in the last 3 months". */
+const periodWords = (p: Period) => (p.label.startsWith("in ") && !p.label.startsWith("in the ") ? p.label.slice(3) : p.label);
 
 function totals(q: Question, d: AskData): Answer {
   const flow = flowOf(q);
@@ -691,14 +1177,20 @@ function totals(q: Question, d: AskData): Answer {
     }
   }
 
-  const tone = flow === "income" ? "income" : flow === "invest" ? "invest" : "expense";
+  const tone = toneOf(flow);
   const answer: Answer = { text, note: notes.join(" ") || undefined, followUps: [] };
   if (filter.categories.length > 1) answer.rows = byCategoryRows(list, tone, total);
-  if (filtered(filter)) {
-    answer.entries = newestFirst(list).slice(0, SHOW_ENTRIES);
-    answer.more = Math.max(0, list.length - SHOW_ENTRIES);
+  if (filtered(filter) || q.list) {
+    answer.entries = newestFirst(list).slice(0, q.list ? SHOW_ENTRIES * 2 : SHOW_ENTRIES);
+    answer.more = Math.max(0, list.length - answer.entries.length);
   } else if (total > 0) {
     answer.rows = byCategoryRows(list, tone, total);
+  }
+  // A week or run of days goes day by day; a run of months or a year, month by month.
+  if (total > 0 && p.unit !== "day") {
+    const span = trendSpan(q, d.now);
+    if (span.byDay && (p.unit !== "month" || q.daily)) answer.chart = { bars: dayBars(list, span.from, span.to, d.now), tone };
+    else if (!span.byDay && (p.unit === "months" || p.unit === "year")) answer.chart = { bars: monthBars(list, span.from, addDays(span.to, -1) < d.now ? addDays(span.to, -1) : d.now, d.now), tone };
   }
 
   const when = periodWords(p);
@@ -787,13 +1279,13 @@ function average(q: Question, d: AskData): Answer {
   const y = d.now.getFullYear();
   const m = d.now.getMonth();
   const { filter } = usableFilter(q, d.entries.filter((t) => inFlow(t, flow)));
-  const months: { name: string; amount: number }[] = [];
+  const months: { name: string; amount: number; from: Date }[] = [];
   for (let k = AVERAGE_MONTHS; k >= 1; k--) {
     const mp = monthPeriod(y, m - k, d.now, false);
     const inMonth = d.entries.filter((t) => inPeriod(t, mp));
     // Only months with something logged: before you started, there's nothing to average.
     if (inMonth.length === 0) continue;
-    months.push({ name: monthName(mp.from.getFullYear(), mp.from.getMonth(), d.now, "short"), amount: sum(inMonth.filter((t) => inFlow(t, flow) && matchesFilter(t, filter))) });
+    months.push({ name: monthName(mp.from.getFullYear(), mp.from.getMonth(), d.now, "short"), amount: sum(inMonth.filter((t) => inFlow(t, flow) && matchesFilter(t, filter))), from: mp.from });
   }
   const verb = flow === "income" ? "receive" : flow === "invest" ? "invest" : "spend";
   const about = aboutText(filter, flow);
@@ -808,12 +1300,13 @@ function average(q: Question, d: AskData): Answer {
   }
   const avg = cents(months.reduce((s, x) => s + x.amount, 0) / months.length);
   const span = months.length === 1 ? `from ${months[0].name}` : `average of ${months[0].name}–${months[months.length - 1].name}`;
-  const tone = flow === "income" ? "income" : flow === "invest" ? "invest" : "expense";
+  const tone = toneOf(flow);
+  const list = d.entries.filter((t) => inFlow(t, flow) && matchesFilter(t, filter));
   return {
     text: `You usually ${verb} about ${rupees(avg)} a month${about} (${span}).`,
     note: `This month so far: ${rupees(now)}.`,
-    rows: months.map((x) => ({ label: x.name, amount: x.amount, tone })),
-    followUps: ["Where did my money go this month?", "Compare this month with last month"],
+    chart: { bars: monthBars(list, months[0].from, d.now, d.now), tone, line: { value: avg, label: "Usual" } },
+    followUps: flow === "spending" ? ["How much will I spend this month?", "Where can I cut back?"] : ["Where did my money go this month?", "Compare this month with last month"],
   };
 }
 
@@ -832,7 +1325,9 @@ function compare(q: Question, d: AskData): Answer {
   const about = aboutText(filter, flow);
   const lead = p.current && p.unit !== "days" ? `So far ${p.label} you've ${verb} ${rupees(a)}${about}` : `You ${verb} ${rupees(a)}${about} ${p.label}`;
   const text =
-    b === 0
+    a === 0 && b === 0
+      ? `Nothing ${verb}${about} ${p.label}, nor ${c.label}.`
+      : b === 0
       ? `${lead}, and nothing ${c.label}.`
       : Math.abs(diff) < 1
         ? `${lead}, about the same as ${c.label}.`
@@ -1137,21 +1632,679 @@ function recap(q: Question, d: AskData): Answer {
   };
 }
 
+// ─── Looking closer ───────────────────────────────
+
+/** Spending you choose day to day: not a payment set up under Due, not marked Fixed. */
+const isEveryday = (t: Transaction) => isSpending(t) && !t.billId && t.expenseType !== "fixed";
+
+const NO_FILTER: Filter = { categories: [] };
+
+const daysIn = (p: Pick<Period, "from" | "to">) => Math.round((p.to.getTime() - p.from.getTime()) / 86_400_000);
+
+/** A guess shown as one: to the nearest ₹100 from ₹1,000, else ₹10. */
+const approx = (n: number) => (Math.abs(n) >= 1000 ? Math.round(n / 100) * 100 : Math.round(n / 10) * 10);
+
+const catOf = (t: Transaction) => canonicalCategory(t.category || "Other");
+
+const median = (values: number[]) => {
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+
+/** "Food", "Spending", "Income into SBI": what a trend is of. */
+const subjectText = (f: Filter, flow: Flow) => {
+  const what = f.categories.length
+    ? listText(f.categories.map((c) => c.name))
+    : f.search
+      ? `“${f.search}”`
+      : (f.label ?? (flow === "income" ? "Income" : flow === "invest" ? "Investing" : "Spending"));
+  const acc = f.account ? (flow === "income" ? ` into ${f.account.name}` : ` from ${f.account.name}`) : "";
+  return `${what}${acc}`;
+};
+
+/** A payment set up under Due that a question's filter covers. */
+const billMatches = (b: UpcomingBill, f: Filter) =>
+  (f.categories.length === 0 || f.categories.some((c) => canonicalCategory(b.category) === c.name || (c.name === "Loan EMI" && b.type === "emi"))) &&
+  (!f.account || b.accountId === f.account.id) &&
+  (!f.label || (b.labels ?? []).includes(f.label)) &&
+  (!f.search || f.search.split(" ").every((w) => ` ${normalize(`${b.name} ${b.category}`)} `.includes(` ${w}`)));
+
+function trend(q: Question, d: AskData): Answer {
+  const flow = flowOf(q);
+  const pool = d.entries.filter((t) => inFlow(t, flow));
+  const { filter, dropped } = usableFilter(q, pool);
+  const list = pool.filter((t) => matchesFilter(t, filter));
+  const tone = toneOf(flow);
+  const subject = subjectText(filter, flow);
+  const span = trendSpan(q, d.now);
+  const notes = dropped ? [`No entries mention “${dropped}”, so this is everything.`] : [];
+  const verb = flow === "income" ? "came in" : flow === "invest" ? "invested" : "spent";
+  const followUps = flow === "spending" ? ["How much will I spend this month?", "Where can I cut back?"] : ["How much did I save last month?"];
+  if (span.byDay) {
+    const bars = dayBars(list, span.from, span.to, d.now);
+    const total = cents(bars.reduce((s, b) => s + b.value, 0));
+    const label = q.period.asked ? q.period.label : "this month";
+    if (total <= 0) return { text: `Nothing ${verb}${aboutText(filter, flow)} ${label}.`, note: notes.join(" ") || undefined, followUps };
+    const top = bars.reduce((a, b) => (b.value > a.value ? b : a));
+    const avg = cents(total / bars.length);
+    notes.push(`Most on ${top.title.replace(/: .*/, "")} (${rupees(top.value)}).`);
+    return { text: `${subject} ${label}: ${rupees(total)}, about ${rupees(avg)} a day.`, note: notes.join(" "), chart: { bars, tone, line: { value: avg, label: "Average" } }, followUps };
+  }
+  const last = addDays(span.to, -1) < d.now ? addDays(span.to, -1) : d.now;
+  const months: Period[] = [];
+  for (let m = new Date(span.from.getFullYear(), span.from.getMonth(), 1); m <= last && months.length < 24; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+    months.push(monthPeriod(m.getFullYear(), m.getMonth(), d.now, false));
+  }
+  const bars = monthBars(list, span.from, last, d.now);
+  const total = cents(bars.reduce((s, b) => s + b.value, 0));
+  const label = q.period.asked ? q.period.label : `over the last ${bars.length} months`;
+  if (total <= 0) return { text: `Nothing ${verb}${aboutText(filter, flow)} ${label}.`, note: notes.join(" ") || undefined, followUps };
+  // Whole months with anything logged make the average.
+  const full = bars.filter((_, i) => !months[i].current && d.entries.some((t) => inPeriod(t, months[i])));
+  const avg = full.length ? cents(full.reduce((s, b) => s + b.value, 0) / full.length) : null;
+  const top = (full.length ? full : bars).reduce((a, b) => (b.value > a.value ? b : a));
+  // A month that stands out, not one of many the same.
+  if (avg === null || top.value > avg * 1.1) notes.push(`Most in ${top.title.replace(/: .*/, "")} (${rupees(top.value)}).`);
+  const current = bars.find((b) => b.on);
+  if (current && full.length) notes.push(`This month so far: ${rupees(current.value)}.`);
+  return {
+    text: avg !== null ? `${subject} ${label}: about ${rupees(avg)} a month.` : `${subject} ${label}: ${rupees(total)}.`,
+    note: notes.join(" "),
+    chart: { bars, tone, line: avg ? { value: avg, label: "Average" } : undefined },
+    followUps,
+  };
+}
+
+/** Categories with a payment set up under Due: they're expected there, not day to day (rent paid by hand). */
+const setUpCategories = (bills: UpcomingBill[]) => new Set(bills.filter((b) => b.isActive && b.frequency !== "daily").map((b) => canonicalCategory(b.category)));
+
+type MonthAhead = {
+  /** The month's last day. */
+  end: Date;
+  soFar: number;
+  dueItems: BillInMonth[];
+  /** Still to pay on payments set up under Due. */
+  due: number;
+  /** Day-to-day spending still to come. */
+  dayToDay: number;
+  total: number;
+  /** The months "usual" goes by. */
+  basis: Period[];
+};
+
+/**
+ * Where this month's spending is heading: what's spent, what's still to pay
+ * on payments set up under Due, and day-to-day spending still to come. What
+ * you spend on about once a month (a transfer home) is expected once, at its
+ * usual size, if it's not been yet; what you spend on often, at its usual pace
+ * for the rest of the month. Usual is the three whole months before with
+ * anything logged; with none, this month's own pace (from the 5th on).
+ */
+function monthAhead(entries: Transaction[], bills: UpcomingBill[], filter: Filter, now: Date): MonthAhead {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const p = monthPeriod(y, m, now, false);
+  const inMonth = entries.filter((t) => inPeriod(t, p));
+  const soFar = sum(inMonth.filter((t) => isSpending(t) && matchesFilter(t, filter)));
+  const dueItems = upcomingPayments(bills, now, inMonth, 0).filter((x) => (x.due < p.to || x.overdue) && entryTypeForBill(x.bill) !== "invest" && billMatches(x.bill, filter));
+  const due = cents(dueItems.reduce((s, x) => s + x.left, 0));
+  const basis = loggedMonths(entries, y, m, HISTORY_MONTHS, now);
+  const days = daysIn(p);
+  const gone = now.getDate() / days;
+  const setUp = setUpCategories(bills);
+  const everyday = (t: Transaction) => isEveryday(t) && !setUp.has(catOf(t)) && matchesFilter(t, filter);
+  let dayToDay = 0;
+  if (basis.length) {
+    const byCat = new Map<string, { usual: number; times: number; now: number }>();
+    for (const t of entries) {
+      if (!everyday(t)) continue;
+      const c = byCat.get(catOf(t)) ?? { usual: 0, times: 0, now: 0 };
+      if (basis.some((b) => inPeriod(t, b))) {
+        c.usual += t.amount / basis.length;
+        c.times += 1 / basis.length;
+      } else if (inPeriod(t, p)) c.now += t.amount;
+      byCat.set(catOf(t), c);
+    }
+    for (const c of byCat.values()) dayToDay += c.times <= 1.5 ? Math.max(0, c.usual - c.now) : c.usual * (1 - gone);
+  } else if (now.getDate() >= 5) {
+    // No month to go by: this month's pace, leaving out rent, family and the like, which come once.
+    dayToDay = (sum(inMonth.filter((t) => everyday(t) && !FIXED_CATEGORIES.has(catOf(t)))) / now.getDate()) * (days - now.getDate());
+  }
+  dayToDay = Math.round(dayToDay);
+  return { end: addDays(p.to, -1), soFar, dueItems, due, dayToDay, total: cents(soFar + due + dayToDay), basis };
+}
+
+function forecast(q: Question, d: AskData): Answer {
+  const p = q.period;
+  const y = d.now.getFullYear();
+  const m = d.now.getMonth();
+  const pool = d.entries.filter(isSpending);
+  const { filter, dropped } = usableFilter(q, pool);
+  const about = aboutText(filter, "spending");
+  const notes = dropped ? [`No entries mention “${dropped}”, so this is everything.`] : [];
+  const followUps = ["Where can I cut back?", "What's left to pay?", "Anything unusual this month?"];
+  // A month that's over: what it came to.
+  if (p.asked && p.to <= monthPeriod(y, m, d.now, false).from) return totals({ ...q, intent: "spent" }, d);
+  // A month ahead: the usual day to day, and what's set up to pay then.
+  if (p.asked && p.from >= monthPeriod(y, m, d.now, false).to) {
+    const basis = loggedMonths(d.entries, y, m, HISTORY_MONTHS, d.now);
+    if (!basis.length) return { text: "Not enough history yet: I need at least one whole month logged to go by.", followUps };
+    const setUp = setUpCategories(d.bills);
+    const usual = cents(sum(d.entries.filter((t) => isEveryday(t) && !setUp.has(catOf(t)) && matchesFilter(t, filter) && basis.some((b) => inPeriod(t, b)))) / basis.length);
+    const set = billsForMonth(d.bills, p.from.getFullYear(), p.from.getMonth(), d.now).filter((x) => entryTypeForBill(x.bill) !== "invest" && billMatches(x.bill, filter));
+    const setTotal = cents(set.reduce((s, x) => s + x.amount, 0));
+    const name = monthName(p.from.getFullYear(), p.from.getMonth(), d.now);
+    notes.push(`That's ${setTotal > 0 ? `${rupees(setTotal)} of payments set up for then and ` : ""}about ${rupees(approx(usual))} day to day, going by ${monthsText(basis, d.now)}.`);
+    return { text: `In ${name} you'll likely spend about ${rupees(approx(usual + setTotal))}${about}.`, note: notes.join(" "), followUps };
+  }
+
+  const f = monthAhead(d.entries, d.bills, filter, d.now);
+  if (f.total <= 0) return { text: `Nothing spent${about} this month yet, and nothing expected.`, note: notes.join(" ") || undefined, followUps };
+  const parts = [`${rupees(f.soFar)} so far`];
+  if (f.due > 0) parts.push(`${rupees(f.due)} still to pay`);
+  if (f.dayToDay > 0) parts.push(`about ${rupees(approx(f.dayToDay))} more day to day`);
+  notes.push(`That's ${listText(parts)}${f.basis.length ? `, going by ${monthsText(f.basis, d.now)}` : f.dayToDay > 0 ? ", at this month's pace" : ""}.`);
+  const prev = monthPeriod(y, m - 1, d.now, false);
+  const prevName = monthName(prev.from.getFullYear(), prev.from.getMonth(), d.now);
+  const before = sum(pool.filter((t) => inPeriod(t, prev) && matchesFilter(t, filter)));
+  if (before > 0) {
+    const diff = f.total - before;
+    notes.push(Math.abs(diff) < before * 0.03 ? `About the same as ${prevName} (${rupees(before)}).` : `That's about ${rupees(approx(Math.abs(diff)))} ${diff > 0 ? "more" : "less"} than ${prevName} (${rupees(before)}).`);
+  }
+  // What it leaves of what came in.
+  if (!filtered(filter)) {
+    const thisMonth = monthPeriod(y, m, d.now, false);
+    const s = summarize(d.entries.filter((t) => inPeriod(t, thisMonth)));
+    const investDue = upcomingPayments(d.bills, d.now, d.entries.filter((t) => inPeriod(t, thisMonth)), 0)
+      .filter((x) => (x.due < thisMonth.to || x.overdue) && entryTypeForBill(x.bill) === "invest")
+      .reduce((a, x) => a + x.left, 0);
+    const investing = s.invested + investDue;
+    const keep = s.income - f.total - investing;
+    if (s.income > 0) {
+      notes.push(
+        keep >= 0
+          ? `Of the ${rupees(s.income)} that came in, about ${rupees(approx(keep))} would be left after spending${investing > 0 ? " and investing" : ""}.`
+          : `That's about ${rupees(approx(-keep))} more than the ${rupees(s.income)} that came in${investing > 0 ? ", counting what you invest" : ""}.`,
+      );
+    }
+  }
+  const list = pool.filter((t) => matchesFilter(t, filter));
+  const bars = monthBars(list, f.basis[0]?.from ?? new Date(y, m, 1), d.now, d.now);
+  const now = bars[bars.length - 1];
+  now.extra = f.due + f.dayToDay;
+  now.title = `${monthName(y, m, d.now)}: ${rupees(f.soFar)} so far, about ${rupees(approx(f.total))} expected`;
+  const usual = f.basis.length ? cents(f.basis.reduce((s, b) => s + sum(list.filter((t) => inPeriod(t, b))), 0) / f.basis.length) : 0;
+  return {
+    text: `By ${dateText(f.end, d.now)} you'll likely have spent about ${rupees(approx(f.total))}${about}.`,
+    note: notes.join(" "),
+    chart: { bars, tone: "expense", line: usual > 0 ? { value: usual, label: "Usual" } : undefined, extraLabel: "Expected" },
+    followUps,
+  };
+}
+
+type Odd = {
+  doubles: [Transaction, Transaction][];
+  big: { t: Transaction; usual: number | null }[];
+  high: { name: string; now: number; usual: number; expected: number }[];
+};
+
+/** Entries that look entered twice: same amount, category, account and note, a day apart at most. */
+function findDoubles(list: Transaction[]): [Transaction, Transaction][] {
+  const sorted = [...list].sort((a, b) => txnDate(a).getTime() - txnDate(b).getTime());
+  const out: [Transaction, Transaction][] = [];
+  const used = new Set<string>();
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    if (used.has(a.id)) continue;
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j];
+      if (txnDate(b).getTime() - txnDate(a).getTime() > 1.5 * 86_400_000) break;
+      if (used.has(b.id) || Math.abs(a.amount - b.amount) > 0.005 || catOf(a) !== catOf(b) || (a.accountId ?? "") !== (b.accountId ?? "")) continue;
+      if (normalize(a.note ?? "") !== normalize(b.note ?? "")) continue;
+      out.push([a, b]);
+      used.add(a.id).add(b.id);
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * What stands out in a period: entries that look doubled, single spends far
+ * bigger than their category's usual (or the first in a category for six
+ * months), and categories well ahead of their usual month.
+ */
+function oddOnes(entries: Transaction[], bills: UpcomingBill[], p: Period, filter: Filter, now: Date): Odd {
+  const inP = entries.filter((t) => isSpending(t) && inPeriod(t, p) && matchesFilter(t, filter));
+  const y = p.from.getFullYear();
+  const m = p.from.getMonth();
+  const before = { from: new Date(y, m - AVERAGE_MONTHS, 1), to: new Date(y, m, 1) };
+  const history = entries.filter((t) => isSpending(t) && inPeriod(t, before));
+  const doubles = findDoubles(inP);
+
+  const pastBy = new Map<string, number[]>();
+  for (const t of history) pastBy.set(catOf(t), [...(pastBy.get(catOf(t)) ?? []), t.amount]);
+  const big: Odd["big"] = [];
+  for (const t of inP) {
+    if (t.billId || t.amount < 1000) continue;
+    const past = pastBy.get(catOf(t)) ?? [];
+    if (past.length >= 3) {
+      const usual = median(past);
+      if (t.amount >= 3 * usual && t.amount - usual >= 1000) big.push({ t, usual });
+    } else if (past.length === 0 && history.length >= 10 && t.amount >= 2000) big.push({ t, usual: null });
+  }
+  big.sort((a, b) => b.t.amount - a.t.amount);
+
+  const high: Odd["high"] = [];
+  const months = loggedMonths(entries, y, m, AVERAGE_MONTHS, now);
+  // Payments set up under Due are expected; a usual needs two months to go by.
+  const setUp = setUpCategories(bills);
+  if (months.length >= 2 && p.unit === "month") {
+    const usualBy = new Map<string, { amount: number; times: number }>();
+    for (const t of history) {
+      if (!months.some((mp) => inPeriod(t, mp))) continue;
+      const u = usualBy.get(catOf(t)) ?? { amount: 0, times: 0 };
+      usualBy.set(catOf(t), { amount: u.amount + t.amount / months.length, times: u.times + 1 / months.length });
+    }
+    const nowBy = new Map<string, number>();
+    for (const t of inP) nowBy.set(catOf(t), (nowBy.get(catOf(t)) ?? 0) + t.amount);
+    const share = p.current ? now.getDate() / daysIn(p) : 1;
+    const shown = new Set(big.slice(0, 3).map((b) => catOf(b.t)));
+    for (const [name, n] of nowBy) {
+      if (shown.has(name) || setUp.has(name)) continue;
+      const u = usualBy.get(name);
+      if (!u) {
+        if (months.length >= 2 && n >= 2000) high.push({ name, now: cents(n), usual: 0, expected: 0 });
+        continue;
+      }
+      // Paid about once a month (a transfer home): against a whole month. Often: against the usual by this point.
+      const expected = u.times <= 1.5 ? u.amount : u.amount * share;
+      if (n >= expected * (p.current && u.times > 1.5 ? 1.5 : 1.4) && n - expected >= 1000) high.push({ name, now: cents(n), usual: cents(u.amount), expected: cents(expected) });
+    }
+    high.sort((a, b) => b.now - b.expected - (a.now - a.expected));
+  }
+  return { doubles, big: big.slice(0, 3), high: high.slice(0, 2) };
+}
+
+function oddPoints(o: Odd, p: Period, now: Date): RecapPoint[] {
+  const out: RecapPoint[] = [];
+  const noteOf = (t: Transaction) => (t.note?.trim() ? ` (${t.note.trim()})` : "");
+  for (const [a, b] of o.doubles.slice(0, 2)) {
+    const da = txnDate(a);
+    const db = txnDate(b);
+    out.push({ tone: "warn", icon: "double", text: `Possibly entered twice: ${rupees(a.amount)} on ${catOf(a)}${noteOf(a)}, ${sameDay(da, db) ? dateText(da, now) : `${dateText(da, now)} and ${dateText(db, now)}`}.` });
+  }
+  if (o.doubles.length > 2) out.push({ tone: "warn", icon: "double", text: `${plural(o.doubles.length - 2, "more pair")} of entries ${o.doubles.length === 3 ? "looks" : "look"} doubled.` });
+  for (const b of o.big) {
+    const when = dateText(txnDate(b.t), now);
+    out.push({
+      tone: "warn",
+      icon: "big",
+      text:
+        b.usual !== null
+          ? `${rupees(b.t.amount)} on ${catOf(b.t)}${noteOf(b.t)}, ${when}: your ${catOf(b.t)} spends are usually about ${rupees(approx(b.usual))}.`
+          : `${rupees(b.t.amount)} on ${catOf(b.t)}${noteOf(b.t)}, ${when}: your first ${catOf(b.t)} spend in six months.`,
+    });
+  }
+  for (const h of o.high) {
+    out.push({
+      tone: "warn",
+      icon: "up",
+      text:
+        h.usual === 0
+          ? `${h.name}: ${rupees(h.now)} ${p.label}, new in the last six months.`
+          : p.current
+            ? h.now >= h.usual
+              ? `${h.name}: ${rupees(h.now)} so far, already more than a usual whole month (${rupees(approx(h.usual))}).`
+              : `${h.name}: ${rupees(h.now)} so far, well ahead of the usual ${rupees(approx(h.expected))} by this point.`
+            : `${h.name}: ${rupees(h.now)}, against a usual ${rupees(approx(h.usual))} a month.`,
+    });
+  }
+  return out;
+}
+
+/** The entries behind what stands out, to open and fix. */
+const oddEntries = (o: Odd) => {
+  const list = [...o.doubles.flat(), ...o.big.map((b) => b.t)];
+  return list.filter((t, i) => list.findIndex((x) => x.id === t.id) === i);
+};
+
+function unusual(q: Question, d: AskData): Answer {
+  const p = q.period;
+  const { filter } = usableFilter(q, d.entries.filter((t) => isSpending(t) && inPeriod(t, p)));
+  const o = oddOnes(d.entries, d.bills, p, filter, d.now);
+  const points = oddPoints(o, p, d.now);
+  const entries = oddEntries(o);
+  const soFar = p.current && p.unit !== "day" ? " so far" : "";
+  return {
+    text: points.length ? `${plural(points.length, "thing")} worth a look ${p.label}${soFar}.` : `Nothing unusual ${p.label}${soFar}${aboutText(filter, "spending")}.`,
+    note: points.length ? (entries.length ? "Tap an entry to check it." : undefined) : "No entries look doubled, and spending looks like your usual.",
+    points: points.length ? points : undefined,
+    entries: entries.length ? entries.slice(0, SHOW_ENTRIES) : undefined,
+    followUps: ["Where can I cut back?", "How much will I spend this month?"],
+  };
+}
+
+/** A repeat spend: its usual amount, in how many months, about which day, and when it was last paid (ISO). */
+export type Repeat = { name: string; category: string; amount: number; months: number; day: number; invest: boolean; lastDate: string };
+
+/**
+ * Spends that come round about once a month at about the same amount (by
+ * note, or by category and amount without one) for three months or more, and
+ * still do, but aren't set up under Due. Many a month is a habit, not a repeat.
+ */
+export function findRepeats(entries: Transaction[], bills: UpcomingBill[], now: Date): Repeat[] {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const from = new Date(y, m - AVERAGE_MONTHS, 1);
+  const to = addDays(dayStart(now), 1);
+  const groups = new Map<string, Transaction[]>();
+  for (const t of entries) {
+    if (!(isSpending(t) || isInvestment(t)) || t.billId) continue;
+    const at = txnDate(t);
+    if (at < from || at >= to) continue;
+    const note = normalize(t.note ?? "");
+    const key = note ? `n:${note.split(" ").slice(0, 4).join(" ")}` : `c:${catOf(t)}:${Math.round(t.amount)}`;
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  const active = bills.filter((b) => b.isActive && b.frequency !== "once");
+  const monthOf = (t: Transaction) => txnDate(t).getFullYear() * 12 + txnDate(t).getMonth();
+  const out: Repeat[] = [];
+  for (const [key, list] of groups) {
+    const months = new Set(list.map(monthOf));
+    if (months.size < 3 || list.length > months.size * 1.5) continue;
+    const usual = median(list.map((t) => t.amount));
+    if (list.filter((t) => Math.abs(t.amount - usual) <= usual * 0.15).length < list.length * 0.75) continue;
+    const latest = list.reduce((a, b) => (txnDate(b) > txnDate(a) ? b : a));
+    if (y * 12 + m - monthOf(latest) > 1) continue;
+    const cat = catOf(latest);
+    const words = key.startsWith("n:") ? key.slice(2) : "";
+    const covered = active.some((b) => {
+      const bn = normalize(b.name);
+      return (!!words && !!bn && (` ${words} `.includes(` ${bn} `) || ` ${bn} `.includes(` ${words} `))) || (canonicalCategory(b.category) === cat && Math.abs(b.amount - usual) <= usual * 0.15);
+    });
+    if (covered) continue;
+    out.push({
+      name: latest.note?.trim() || cat,
+      category: cat,
+      amount: cents(usual),
+      months: months.size,
+      day: Math.round(median(list.map((t) => txnDate(t).getDate()))),
+      invest: isInvestment(latest),
+      lastDate: latest.date,
+    });
+  }
+  return out.sort((a, b) => b.amount - a.amount);
+}
+
+/** Not subscriptions, whatever their rhythm. */
+export const NOT_SUBSCRIPTION = new Set(["Rent", "Loan EMI", "Insurance", "Credit card", "Education", "Family"]);
+
+const freqText = (b: UpcomingBill) =>
+  b.frequency === "daily"
+    ? "Every day"
+    : b.frequency === "days"
+      ? `Every ${cycleDays(b)} days`
+      : b.frequency === "quarterly"
+        ? "Every 3 months"
+        : b.frequency === "yearly"
+          ? "Every year"
+          : `Every month on the ${ordinal(b.dueDay)}`;
+
+/** Rows shown in a list of repeat payments. */
+const SHOW_REPEATS = 10;
+
+function recurring(q: Question, d: AskData): Answer {
+  const subsOnly = has(normalize(q.text), / subscriptions? /) && d.bills.some((b) => b.isActive && isSubscriptionBill(b));
+  const set = d.bills.filter((b) => b.isActive && b.frequency !== "once" && (!subsOnly || isSubscriptionBill(b)));
+  const found = findRepeats(d.entries, d.bills, d.now).filter((r) => !subsOnly || (!r.invest && !NOT_SUBSCRIPTION.has(r.category)));
+  const followUps = ["What's left to pay?", "Where can I cut back?"];
+  if (!set.length && !found.length) {
+    return { text: "Nothing repeats yet: no payments set up under Due, and nothing comes round every month in your entries.", followUps };
+  }
+  const items = [
+    ...set.map((b) => ({ label: b.name, sub: `${freqText(b)}${b.accountName ? ` · ${b.accountName}` : ""}`, amount: b.amount, monthly: monthlyEquivalent(b), invest: entryTypeForBill(b) === "invest" })),
+    ...found.map((r) => ({ label: r.name, sub: `Not set up · seen in ${plural(r.months, "month")}, around the ${ordinal(r.day)}`, amount: r.amount, monthly: r.amount, invest: r.invest })),
+  ].sort((a, b) => b.monthly - a.monthly);
+  const monthly = approx(items.reduce((s, x) => s + x.monthly, 0));
+  const investing = approx(items.filter((x) => x.invest).reduce((s, x) => s + x.monthly, 0));
+  const top = items[0].monthly || 1;
+  const n = items.length;
+  const text = subsOnly
+    ? `Your subscriptions come to about ${rupees(monthly)} a month, ${rupees(monthly * 12)} a year.`
+    : `${plural(n, "repeat payment")} ${n === 1 ? "comes" : "come"} to about ${rupees(monthly)} a month${investing > 0 ? `, ${rupees(investing)} of it into investments` : ""}.`;
+  const names = found.map((r) => r.name);
+  const note = found.length
+    ? `${listText(names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names)} ${found.length === 1 ? "comes" : "come"} round every month in your entries but ${found.length === 1 ? "isn't" : "aren't"} set up under Due. Set ${found.length === 1 ? "it" : "them"} up there to see ${found.length === 1 ? "it" : "them"} coming.`
+    : undefined;
+  return {
+    text,
+    note,
+    rows: items.slice(0, SHOW_REPEATS).map((x) => ({ label: x.label, sub: x.sub, amount: cents(x.amount), tone: x.invest ? ("invest" as const) : ("expense" as const), share: x.monthly / top })),
+    more: Math.max(0, items.length - SHOW_REPEATS),
+    followUps,
+  };
+}
+
+/** Not day-to-day choices: what's owed, fixed or for family and health. */
+const FIXED_CATEGORIES = new Set(["Rent", "Loan EMI", "Insurance", "Credit card", "Education", "Bills", "Health", "Family", "Subscription", "Mobile recharge"]);
+
+function cutBack(d: AskData): Answer {
+  const y = d.now.getFullYear();
+  const m = d.now.getMonth();
+  const months = loggedMonths(d.entries, y, m, HISTORY_MONTHS, d.now);
+  const followUps = ["Anything unusual this month?", "What repeats every month?", "Am I within my budgets?"];
+  if (!months.length) return { text: "Not enough history yet: I need at least one whole month logged to see where your money usually goes.", followUps: ["Where did my money go this month?"] };
+  const flexible = (t: Transaction) => isEveryday(t) && !FIXED_CATEGORIES.has(catOf(t));
+  const usual = new Map<string, number>();
+  const times = new Map<string, number>();
+  for (const t of d.entries) {
+    if (!flexible(t) || !months.some((p) => inPeriod(t, p))) continue;
+    usual.set(catOf(t), (usual.get(catOf(t)) ?? 0) + t.amount / months.length);
+    times.set(catOf(t), (times.get(catOf(t)) ?? 0) + 1 / months.length);
+  }
+  const ranked = [...usual.entries()].filter(([, v]) => v >= 100).sort((a, b) => b[1] - a[1]);
+  const total = cents([...usual.values()].reduce((s, v) => s + v, 0));
+  if (!ranked.length) return { text: "Nearly all your spending is fixed: rent, EMIs, bills and the like. There's little day-to-day spending to cut.", followUps };
+  const top = ranked.filter(([, v]) => v >= 500).slice(0, 3);
+  const pick = top.length ? top : ranked.slice(0, 1);
+  const saving = Math.round(pick.reduce((s, [, v]) => s + v, 0) / 100) * 10;
+  const points: RecapPoint[] = [];
+  // Running ahead of usual this month.
+  const p = monthPeriod(y, m, d.now, false);
+  const gone = d.now.getDate() / daysIn(p);
+  const nowBy = new Map<string, number>();
+  for (const t of d.entries) if (flexible(t) && inPeriod(t, p)) nowBy.set(catOf(t), (nowBy.get(catOf(t)) ?? 0) + t.amount);
+  // Paid about once a month: against a whole month; often: against the usual by now.
+  const ahead = [...nowBy.entries()]
+    .map(([name, n]) => ({ name, n, once: (times.get(name) ?? 0) <= 1.5, expected: (usual.get(name) ?? 0) * ((times.get(name) ?? 0) <= 1.5 ? 1 : gone) }))
+    .filter((x) => x.expected > 0 && x.n >= x.expected * 1.3 && x.n - x.expected >= 500)
+    .sort((a, b) => b.n - b.expected - (a.n - a.expected))
+    .slice(0, 2);
+  for (const x of ahead) {
+    points.push({
+      tone: "warn",
+      icon: "up",
+      text: x.once
+        ? `${x.name} is up: ${rupees(cents(x.n))} so far this month, against about ${rupees(approx(x.expected))} in a usual month.`
+        : `${x.name} is running ahead: ${rupees(cents(x.n))} so far this month, against about ${rupees(approx(x.expected))} by now usually.`,
+    });
+  }
+  // Repeat payments.
+  const subs = d.bills.filter((b) => b.isActive && isSubscriptionBill(b));
+  const found = findRepeats(d.entries, d.bills, d.now).filter((r) => !r.invest && !NOT_SUBSCRIPTION.has(r.category));
+  const repeatTotal = approx(subs.reduce((s, b) => s + monthlyEquivalent(b), 0) + found.reduce((s, r) => s + r.amount, 0));
+  const repeatNames = [...subs.map((b) => b.name), ...found.map((r) => r.name)];
+  if (repeatTotal > 0) points.push({ tone: "info", icon: "repeat", text: `Subscriptions and repeat spends: about ${rupees(repeatTotal)} a month on ${listText(repeatNames.slice(0, 3))}${repeatNames.length > 3 ? " and more" : ""}. Worth checking you still use them all.` });
+  // A budget where there's none.
+  const noBudget = pick.find(([name]) => name !== "Other" && !budgetFor(d.budgets, name));
+  if (noBudget) points.push({ tone: "info", icon: "idea", text: `${noBudget[0]} has no budget. One of about ${rupees(Math.round((noBudget[1] * 0.9) / 100) * 100)} a month would keep it in check.` });
+  return {
+    text: `Your day-to-day spending comes to about ${rupees(approx(total))} a month, most of it on ${listText(pick.map(([name, v]) => `${name} (${rupees(approx(v))})`))}.`,
+    note: `Spending a tenth less on ${pick.length === 1 ? "it" : "those"} would save about ${rupees(saving)} a month, ${rupees(saving * 12)} a year. That's going by ${monthsText(months, d.now)}, leaving out rent, EMIs, bills, family and health.`,
+    points: points.length ? points : undefined,
+    rows: ranked.slice(0, 5).map(([name, v]) => ({ label: name, sub: `${pct(v, total)}% of day-to-day spending`, amount: cents(v), tone: "expense" as const, share: v / ranked[0][1] })),
+    followUps,
+  };
+}
+
+/**
+ * What you put away a month: income less spending, over up to six whole
+ * months before this one. With no income logged before, this month: what came
+ * in less what the month is heading for (`thisMonth`). Null with no income at all.
+ */
+function putAway(entries: Transaction[], bills: UpcomingBill[], now: Date): { perMonth: number; months: Period[]; thisMonth?: boolean } | null {
+  const months = loggedMonths(entries, now.getFullYear(), now.getMonth(), AVERAGE_MONTHS, now);
+  const s = months.map((p) => summarize(entries.filter((t) => inPeriod(t, p))));
+  if (s.some((x) => x.income > 0)) return { perMonth: cents(s.reduce((a, x) => a + x.income - x.spent, 0) / s.length), months };
+  const cur = monthPeriod(now.getFullYear(), now.getMonth(), now, false);
+  const income = summarize(entries.filter((t) => inPeriod(t, cur))).income;
+  if (income <= 0) return null;
+  return { perMonth: cents(income - monthAhead(entries, bills, NO_FILTER, now).total), months: [cur], thisMonth: true };
+}
+
+function goal(q: Question, d: AskData): Answer {
+  const target = q.amount;
+  const followUps = ["Where can I cut back?", "How much did I save last month?"];
+  if (!target) return { text: "Tell me how much, like “how long to save ₹1 lakh?” or “how much a month to save ₹50,000 by June?”", followUps: ["How long to save ₹1 lakh?"] };
+  const usual = putAway(d.entries, d.bills, d.now);
+  const yearly = `Putting away ${rupees(Math.ceil(target / 12 / 10) * 10)} a month would get you there in a year.`;
+  const p = q.period;
+  if (p.asked && p.to > d.now) {
+    const months = Math.max(1, Math.round((p.to.getTime() - d.now.getTime()) / (30.44 * 86_400_000)));
+    const need = Math.ceil(target / months / 10) * 10;
+    const by = p.unit === "months" ? p.label : p.label.replace(/^in /, "by ");
+    return {
+      text: `To save ${rupees(target)} ${by}, put away about ${rupees(need)} a month for ${plural(months, "month")}.`,
+      note: !usual
+        ? undefined
+        : usual.perMonth <= 0
+          ? `${usual.thisMonth ? "This month" : "Lately"} more is going out than coming in, so that means spending about ${rupees(approx(need - usual.perMonth))} a month less than now.`
+          : need <= usual.perMonth
+            ? usual.thisMonth
+              ? `This month you're on course to put away about ${rupees(approx(usual.perMonth))}, so that's within reach.`
+              : `You usually put away about ${rupees(approx(usual.perMonth))} a month, so that's within reach.`
+            : usual.thisMonth
+              ? `That's about ${rupees(approx(need - usual.perMonth))} a month more than the ${rupees(approx(usual.perMonth))} you're on course to put away this month.`
+              : `That's about ${rupees(approx(need - usual.perMonth))} a month more than the ${rupees(approx(usual.perMonth))} you usually put away.`,
+      followUps,
+    };
+  }
+  const rate = q.monthly ?? usual?.perMonth;
+  if (rate === undefined) return { text: "I can't tell how much you save yet: there's no income logged.", note: yearly, followUps };
+  if (rate <= 0) {
+    const lead = usual?.thisMonth ? `This month you're on course to spend about ${rupees(approx(-rate))} more than came in` : `Lately more has gone out than come in (about ${rupees(approx(-rate))} a month)`;
+    return { text: `${lead}, so at this rate it won't add up.`, note: yearly, followUps };
+  }
+  const months = Math.ceil(target / rate);
+  const at = new Date(d.now.getFullYear(), d.now.getMonth() + months, 1);
+  const howLong = months <= 1 ? "about a month" : months >= 24 ? `about ${Math.round((months / 12) * 2) / 2} years` : `about ${plural(months, "month")}`;
+  return {
+    text: `At about ${rupees(approx(rate))} a month, ${rupees(target)} takes ${howLong}: around ${monthName(at.getFullYear(), at.getMonth(), d.now)}.`,
+    note:
+      q.monthly || !usual
+        ? undefined
+        : usual.thisMonth
+          ? "That's going by this month: what came in, less what you're on course to spend. It counts what you invest."
+          : `That's what you usually put away: income less spending, over ${monthsText(usual.months, d.now)}. It counts what you invest.`,
+    followUps,
+  };
+}
+
+/** How much of what came in last month was kept, against the months before. */
+function keptPoint(entries: Transaction[], now: Date): RecapPoint | null {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const last = monthPeriod(y, m - 1, now, false);
+  const s = summarize(entries.filter((t) => inPeriod(t, last)));
+  if (s.income <= 0) return null;
+  const name = monthName(last.from.getFullYear(), last.from.getMonth(), now);
+  if (s.left < 0) return { tone: "warn", icon: "kept", text: `In ${name}, ${rupees(-cents(s.left))} more went out than came in.` };
+  const rate = pct(s.left, s.income);
+  const earlier = loggedMonths(entries, y, m - 1, AVERAGE_MONTHS - 1, now)
+    .map((p) => summarize(entries.filter((t) => inPeriod(t, p))))
+    .filter((x) => x.income > 0);
+  const usual = earlier.length ? Math.round(earlier.reduce((a, x) => a + (x.left / x.income) * 100, 0) / earlier.length) : null;
+  const vs = usual === null || Math.abs(rate - usual) < 3 ? "" : `, ${rate > usual ? "more" : "less"} than your usual ${usual}%`;
+  return { tone: usual !== null && rate < usual - 2 ? "info" : "good", icon: "kept", text: `In ${name} you kept ${rupees(cents(s.left))}, ${rate}% of what came in${vs}.` };
+}
+
+function insights(d: AskData): Answer {
+  const now = d.now;
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const p = monthPeriod(y, m, now, false);
+  const points: RecapPoint[] = [];
+  // Where the month is heading.
+  const f = monthAhead(d.entries, d.bills, NO_FILTER, now);
+  const prev = monthPeriod(y, m - 1, now, false);
+  const prevName = monthName(prev.from.getFullYear(), prev.from.getMonth(), now);
+  const before = sum(d.entries.filter((t) => isSpending(t) && inPeriod(t, prev)));
+  if (f.basis.length && f.total > 0) {
+    const diff = f.total - before;
+    const vs = before <= 0 ? "" : Math.abs(diff) < before * 0.03 ? `, about the same as ${prevName}` : `, ${rupees(approx(Math.abs(diff)))} ${diff > 0 ? "more" : "less"} than ${prevName}`;
+    points.push({ tone: before > 0 && diff > before * 0.1 ? "warn" : "info", icon: "forecast", text: `You're on course to spend about ${rupees(approx(f.total))} this month${vs}.` });
+  }
+  // What looks odd.
+  const o = oddOnes(d.entries, d.bills, p, NO_FILTER, now);
+  points.push(...oddPoints(o, p, now).slice(0, 3));
+  // Budgets over.
+  const spentBy = new Map(summarize(d.entries.filter((t) => inPeriod(t, p))).spentBy.map((b) => [b.name, b.amount]));
+  const over = d.budgets.map((b) => budgetLine(b, spentBy.get(canonicalCategory(b.category)) ?? 0)).filter((l) => l.status === "over");
+  if (over.length) points.push({ tone: "warn", icon: "budget", text: `${listText(over.map((l) => canonicalCategory(l.budget.category)))} ${over.length === 1 ? "is" : "are"} over budget this month.` });
+  // Kept last month.
+  const kept = keptPoint(d.entries, now);
+  if (kept) points.push(kept);
+  // Repeats not set up.
+  const found = findRepeats(d.entries, d.bills, now);
+  if (found.length) {
+    points.push({
+      tone: "info",
+      icon: "repeat",
+      text:
+        found.length === 1
+          ? `${found[0].name} (${rupees(found[0].amount)}) comes round every month but isn't set up under Due.`
+          : `${found[0].name} (${rupees(found[0].amount)}) and ${found.length - 1} more come round every month but aren't set up under Due.`,
+    });
+  }
+  // The biggest day-to-day spend.
+  const months = loggedMonths(d.entries, y, m, HISTORY_MONTHS, now);
+  if (months.length) {
+    const usual = new Map<string, number>();
+    for (const t of d.entries) if (isEveryday(t) && !FIXED_CATEGORIES.has(catOf(t)) && months.some((mp) => inPeriod(t, mp))) usual.set(catOf(t), (usual.get(catOf(t)) ?? 0) + t.amount / months.length);
+    const topCat = [...usual.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (topCat && topCat[1] >= 500) {
+      points.push({ tone: "info", icon: "idea", text: `${topCat[0]} is your biggest day-to-day spend, about ${rupees(approx(topCat[1]))} a month. A tenth less there saves about ${rupees(Math.round(topCat[1] / 100) * 120)} a year.` });
+    }
+  }
+  const order = { warn: 0, info: 1, good: 2 };
+  points.sort((a, b) => order[a.tone] - order[b.tone]);
+  const entries = oddEntries(o);
+  return {
+    text: points.length ? "Here's what stands out." : months.length ? "Nothing stands out: spending looks like your usual." : "Not much to go on yet. Once a whole month is logged, there'll be more to say.",
+    points: points.length ? points : undefined,
+    entries: entries.length ? entries.slice(0, 4) : undefined,
+    followUps: ["Where can I cut back?", "How much will I spend this month?", "What repeats every month?"],
+  };
+}
+
 /** Questions to start with. */
 export const SUGGESTIONS = [
   "How much can I spend today?",
+  "How much will I spend this month?",
+  "Anything unusual this month?",
+  "Where can I cut back?",
   "What's left to pay?",
-  "Where did my money go this month?",
-  "How much did I save last month?",
-  "Can I afford ₹5,000?",
-  "Food last month",
+  "What repeats every month?",
+  "Spending over the last 6 months",
+  "How long to save ₹1 lakh?",
   "Am I within my budgets?",
-  "What's my net worth?",
 ];
 
 const HELP: Answer = {
-  text: "I answer questions about your own money: what you spent, earned and invested, what's due, balances, budgets and net worth. Name a month, a category, an account or a shop, like these:",
-  followUps: ["How much did I spend on food in November?", "What's due this week?", "Balance in SBI", "Can I afford ₹20,000?", "Average monthly spending", "Biggest expense last month"],
+  text: "I answer questions about your own money: what you spent, earned and invested, what's due, balances, budgets and net worth. I can also forecast the month, spot unusual spends and repeat payments, suggest where to cut back and work out savings goals. Follow up with things like “and last month?” or “only SBI”.",
+  followUps: ["How much did I spend on food in November?", "How much will I spend this month?", "Anything unusual this month?", "How long to save ₹1 lakh?", "Food over the last 6 months", "Balance in SBI"],
 };
 
 /** Answers a question from the entries rangeFor() asked for, and the rest of your data. */
@@ -1189,6 +2342,20 @@ export function answerQuestion(q: Question, d: AskData): Answer {
       return afford(q, d);
     case "budget":
       return budget(q, d);
+    case "trend":
+      return trend(q, d);
+    case "forecast":
+      return forecast(q, d);
+    case "unusual":
+      return unusual(q, d);
+    case "recurring":
+      return recurring(q, d);
+    case "cut":
+      return cutBack(d);
+    case "goal":
+      return goal(q, d);
+    case "insights":
+      return insights(d);
     default:
       return HELP;
   }
@@ -1231,6 +2398,14 @@ export function monthRecap(entries: Transaction[], bills: UpcomingBill[], budget
     });
   } else {
     out.push({ tone: "info", icon: "spent", text: `You${p.current ? "'ve" : ""} spent ${rupees(spent)}${soFar}.` });
+  }
+
+  // Where it's heading, while it's going (needs a whole month before to go by).
+  if (p.current && now.getDate() < daysIn(p) - 1) {
+    const f = monthAhead(entries, bills, NO_FILTER, now);
+    if (f.basis.length && f.due + f.dayToDay > 0) {
+      out.push({ tone: "info", icon: "forecast", text: `On course for about ${rupees(approx(f.total))} by ${dateText(f.end, now)}, going by ${monthsText(f.basis, now)}.` });
+    }
   }
 
   // The category that moved most.
@@ -1281,6 +2456,15 @@ export function monthRecap(entries: Transaction[], bills: UpcomingBill[], budget
         ? { tone: "good", icon: "kept", text: `${rupees(kept)} of ${p.current ? "this month's" : "the month's"} income ${p.current ? "is" : "was"} left after spending and investing (${pct(kept, s.income)}%).` }
         : { tone: "warn", icon: "kept", text: `${rupees(-kept)} more went out than came in.` },
     );
+  }
+
+  // Entries that look entered twice.
+  const doubles = findDoubles(spending);
+  if (doubles.length === 1) {
+    const [a] = doubles[0];
+    out.push({ tone: "warn", icon: "double", text: `Possibly entered twice: ${rupees(a.amount)} on ${catOf(a)}, ${dateText(txnDate(a), now)}. Ask “anything unusual?” to check.` });
+  } else if (doubles.length > 1) {
+    out.push({ tone: "warn", icon: "double", text: `${doubles.length} pairs of entries look doubled. Ask “anything unusual?” to check them.` });
   }
 
   // The biggest single spend.

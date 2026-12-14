@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, PieChart, Settings, Plus, Sun, Moon } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, PieChart, Repeat, Settings, Plus, Sun, Moon } from "lucide-react";
 import { isCurrentMonth, useAppStore } from "../lib/store";
 import { monthLabel } from "../lib/format";
 import { useAutoPayments, useAutoTopUps, useDailyPayments, useLaterEntriesToDue, useLiveMetalPrices } from "../lib/hooks";
@@ -16,6 +16,7 @@ import { Toast } from "./Toast";
 const NAV = [
   { to: "/", label: "This month", short: "Month", icon: CalendarDays },
   { to: "/entries", label: "Entries", short: "Entries", icon: ListChecks },
+  { to: "/subscriptions", label: "Subscriptions", short: "Subs", icon: Repeat },
   { to: "/wealth", label: "Wealth", short: "Wealth", icon: PieChart },
   { to: "/settings", label: "Settings", short: "Settings", icon: Settings },
 ];
@@ -50,6 +51,7 @@ const TOP_BAR_AFTER_PX = 56;
 function topBarFor(pathname: string): { title: string; overline?: string; months: boolean } | null {
   if (pathname === "/") return { title: "", months: true };
   if (pathname.startsWith("/entries")) return { title: "", overline: "Entries", months: true };
+  if (pathname.startsWith("/subscriptions")) return { title: "Subscriptions", months: false };
   if (pathname.startsWith("/wealth")) return { title: "Wealth", months: false };
   if (pathname.startsWith("/settings")) return { title: "Settings", months: false };
   if (pathname.startsWith("/year")) return { title: `${pathname.split("/")[2] || new Date().getFullYear()} in review`, months: false };
@@ -184,9 +186,10 @@ export default function AppShell() {
       />
 
       {/*
-        Phone: the four tabs as round buttons in a floating glass bar. The lit
-        one opens into a pill with its name; the others stay icons. Add sits on
-        its own beside it, under the thumb.
+        Phone: the five tabs as round buttons in a floating glass bar. The lit
+        one opens into a pill with its name where there's room (phones 420px
+        and wider); on narrower ones it's just filled. Add sits on its own
+        beside it, under the thumb.
       */}
       <nav
         className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-[max(12px,calc(env(safe-area-inset-bottom)-8px))] lg:hidden"
@@ -204,7 +207,7 @@ export default function AppShell() {
                 className={({ isActive }) =>
                   cx(
                     "flex h-11 min-w-11 basis-11 items-center overflow-hidden rounded-full bg-[var(--dock-bubble)] transition-[flex-grow,transform] duration-500 ease-[cubic-bezier(0.32,1.2,0.5,1)] active:scale-95 motion-reduce:transition-none",
-                    lit(item.to, isActive) ? "grow" : "grow-0",
+                    lit(item.to, isActive) ? "grow max-[419px]:grow-0" : "grow-0",
                   )
                 }
               >
@@ -224,7 +227,7 @@ export default function AppShell() {
                       <span
                         aria-hidden="true"
                         className={cx(
-                          "min-w-0 truncate pl-2 pr-3 text-[13px] font-semibold text-ink transition-opacity motion-reduce:transition-none",
+                          "min-w-0 truncate pl-2 pr-3 text-[13px] font-semibold text-ink transition-opacity motion-reduce:transition-none max-[419px]:hidden",
                           on ? "opacity-100 delay-150 duration-300" : "opacity-0 duration-100",
                         )}
                       >

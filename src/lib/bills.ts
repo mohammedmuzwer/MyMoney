@@ -415,6 +415,13 @@ export const autoPayEntryId = (billId: string, due: Date) => `auto-${billId}-${d
 /** Current category name: older "EMI" is now "Loan EMI", "SIP" is "Mutual Fund". */
 const billCategory = (b: UpcomingBill) => canonicalCategory(b.category);
 
+/** Categories whose recurring payments are subscriptions: streaming, apps, phone and data plans. */
+export const SUBSCRIPTION_CATEGORIES = new Set(["Subscription", "Mobile recharge", "Entertainment"]);
+
+/** A subscription: set up as one, or a recurring bill in a subscription category (Netflix as a bill). */
+export const isSubscriptionBill = (b: UpcomingBill) =>
+  b.frequency !== "once" && (b.type === "subscription" || (b.type === "bill" && SUBSCRIPTION_CATEGORIES.has(billCategory(b))));
+
 /** What kind of entry paying this recurring payment creates. */
 export const entryTypeForBill = (b: UpcomingBill): Transaction["type"] => {
   if (b.type === "sip") return "invest";

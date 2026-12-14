@@ -19,6 +19,7 @@ import WelcomeScreen from "./screens/WelcomeScreen";
 import MonthScreen from "./screens/MonthScreen";
 import EntriesScreen from "./screens/EntriesScreen";
 import WealthScreen from "./screens/WealthScreen";
+import SubscriptionsScreen from "./screens/SubscriptionsScreen";
 import SettingsScreen from "./screens/SettingsScreen";
 import QuickAdd from "./screens/QuickAdd";
 import YearScreen from "./screens/YearScreen";
@@ -137,6 +138,7 @@ export default function App() {
         <Route element={<AppShell />}>
           <Route index element={<MonthScreen />} />
           <Route path="entries" element={<EntriesScreen />} />
+          <Route path="subscriptions" element={<SubscriptionsScreen />} />
           <Route path="wealth" element={<WealthScreen />} />
           <Route path="settings" element={<SettingsScreen />} />
           <Route path="add" element={<QuickAdd />} />

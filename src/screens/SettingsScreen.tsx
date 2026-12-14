@@ -225,7 +225,7 @@ const howOften = (b: UpcomingBill) => {
   return `${b.frequency === "monthly" ? "Monthly" : b.frequency === "quarterly" ? "Quarterly" : "Yearly"} on the ${ordinal(b.dueDay)}`;
 };
 
-/** The groups the list switches between: the Type picked in the payment's form. */
+/** The groups the list switches between: the Type picked in the payment's form (subscriptions go with Bills; they have their own tab too). */
 type BillGroup = "bill" | "emi" | "sip" | "insurance";
 const BILL_GROUPS: { value: BillGroup; label: string }[] = [
   { value: "bill", label: "Bills" },

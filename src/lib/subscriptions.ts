@@ -42,6 +42,8 @@ export type SubscriptionsView = {
 };
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const monthIndex = (d: Date) => d.getFullYear() * 12 + d.getMonth();
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const daysBetween = (a: Date, b: Date) => Math.round((dayStart(b).getTime() - dayStart(a).getTime()) / 86_400_000);
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -155,3 +157,77 @@ export function brandOf(name: string): { bg: string; fg: string } | null {
   const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6;
   return { bg: hex, fg: light ? "#111111" : "#ffffff" };
 }
+
+/** How often a subscription renews. */
+export type SubscriptionCycle = "monthly" | "quarterly" | "yearly" | "days";
+
+export const isCycle = (f: UpcomingBill["frequency"] | undefined): f is SubscriptionCycle =>
+  f === "monthly" || f === "quarterly" || f === "yearly" || f === "days";
+
+/** Can be changed in the quick sheet: renews every month, 3 months, year or few days, and isn't linked to Wealth. */
+export const quickSubscription = (b: UpcomingBill) =>
+  isCycle(b.frequency) && !b.linkedLoanId && !b.linkedInsuranceId && !b.linkedInvestmentId;
+
+export type Schedule = {
+  /** The day of the month it renews on (31: each month's last day). */
+  dueDay: number;
+  /** The latest renewal on or before today. */
+  last: Date;
+  /** The first renewal after today. */
+  next: Date;
+};
+
+/**
+ * A subscription's schedule from any one date you know of it: the day you
+ * subscribed, a day it was paid, or the day it renews next. It's taken to
+ * have renewed on time since, so `last` is the latest renewal up to today
+ * and `next` the one after. Renewing on the 31st falls on a shorter
+ * month's last day.
+ */
+export function scheduleFrom(known: Date, cycle: SubscriptionCycle, everyDays = 28, now = new Date()): Schedule {
+  const today = dayStart(now);
+  const from = dayStart(known);
+  if (cycle === "days") {
+    const n = Math.max(1, Math.round(everyDays));
+    const last = addDays(from, Math.floor(daysBetween(from, today) / n) * n);
+    return { dueDay: last.getDate(), last, next: addDays(last, n) };
+  }
+  const period = cycle === "yearly" ? 12 : cycle === "quarterly" ? 3 : 1;
+  const day = from.getDate();
+  const at = (k: number) => {
+    const y = from.getFullYear();
+    const m = from.getMonth() + k;
+    return new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()));
+  };
+  let k = period * Math.floor((monthIndex(today) - monthIndex(from)) / period);
+  if (at(k) > today) k -= period;
+  return { dueDay: day, last: at(k), next: at(k + period) };
+}
+
+/** When a subscription next renews (or the renewal it's late on), else when it was last paid. */
+export function renewalDateOf(b: UpcomingBill, now = new Date()): Date | null {
+  const next = upcomingPayments([b], now, [], LOOK_AHEAD_DAYS)[0];
+  if (next) return next.due;
+  const last = b.lastPaidDate ? new Date(b.lastPaidDate) : null;
+  return last && !Number.isNaN(last.getTime()) ? dayStart(last) : null;
+}
+
+/** Phone plans: recharges, not subscriptions to a service. */
+const PHONE_PLAN = /\b(jio|airtel|vi|vodafone|idea|bsnl)\b/i;
+
+/** The category a new subscription goes under: a phone plan is a mobile recharge. */
+export const categoryForSubscription = (name: string) => (PHONE_PLAN.test(name) ? "Mobile recharge" : "Subscription");
+
+/** Services offered as one tap when adding a subscription. Phone plans usually run 28 days. */
+export const POPULAR_SUBSCRIPTIONS: { name: string; everyDays?: number }[] = [
+  { name: "Netflix" },
+  { name: "Prime Video" },
+  { name: "JioHotstar" },
+  { name: "Spotify" },
+  { name: "YouTube Premium" },
+  { name: "iCloud+" },
+  { name: "Google One" },
+  { name: "ChatGPT Plus" },
+  { name: "Jio recharge", everyDays: 28 },
+  { name: "Airtel recharge", everyDays: 28 },
+];

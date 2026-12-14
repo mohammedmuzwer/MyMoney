@@ -5,10 +5,11 @@ import { useMonthEntries, usePastMonthsEntries } from "../lib/hooks";
 import { monthlyEquivalent, payableNow } from "../lib/bills";
 import { lookupCategory } from "../lib/categories";
 import { ordinal, rupees } from "../lib/format";
-import { brandOf, perText, renewalText, subscriptionsView, type SubscriptionRow } from "../lib/subscriptions";
+import { brandOf, perText, quickSubscription, renewalText, subscriptionsView, type SubscriptionRow } from "../lib/subscriptions";
 import type { Repeat as RepeatSpend } from "../lib/ask";
 import type { UpcomingBill } from "../lib/types";
 import { BillForm } from "./settings/BillForm";
+import { SubscriptionForm } from "./SubscriptionForm";
 import { CategoryIcon } from "../components/CategoryIcon";
 import { useMarkPaid } from "../components/MarkPaid";
 import { Button, Card, CardHeader, EmptyState, Money, PageHeader, ScreenSkeleton, SkeletonRows } from "../components/ui";
@@ -42,6 +43,7 @@ export default function SubscriptionsScreen() {
 
   if (!loaded) return <ScreenSkeleton />;
   const add = () => setEditing({ bill: null, draft: NEW_SUBSCRIPTION });
+  const quick = !editing?.bill || quickSubscription(editing.bill);
   const none = view.active.length === 0 && view.paused.length === 0;
   const next = view.active.find((r) => r.next);
   const addButton = (
@@ -167,7 +169,9 @@ export default function SubscriptionsScreen() {
       </div>
 
       {sheet}
-      <BillForm open={!!editing} onClose={() => setEditing(null)} bill={editing?.bill ?? null} draft={editing?.draft} />
+      {/* The quick sheet, or the full one for a payment it can't show (linked to Wealth, daily, one-time). */}
+      <SubscriptionForm open={!!editing && quick} onClose={() => setEditing(null)} bill={editing?.bill ?? null} draft={editing?.draft} />
+      <BillForm open={!!editing && !quick} onClose={() => setEditing(null)} bill={editing?.bill ?? null} draft={editing?.draft} />
     </div>
   );
 }

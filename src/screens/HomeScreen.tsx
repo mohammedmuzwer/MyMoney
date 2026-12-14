@@ -519,6 +519,7 @@ function AccountsTile({ accounts, onOpen, className }: { accounts: Account[]; on
                 <span className="min-w-0 truncate text-[13px] font-medium text-ink-2">{a.name}</span>
               </span>
               <Money value={balance} tone="inherit" className={cx("figure mt-2.5 truncate text-[19px] leading-none", balance < 0 ? "text-warning" : "text-ink")} />
+              {a.backup && <span className="mt-1.5 truncate text-[11.5px] text-ink-3">Backup</span>}
             </button>
           );
         })}

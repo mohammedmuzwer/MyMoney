@@ -43,6 +43,8 @@ function AccountFormBody({ account, onDone }: { account: Account | null; onDone:
   const [color, setColor] = useState(account?.color ?? SWATCHES[accounts.length % SWATCHES.length]);
   const [primary, setPrimary] = useState(account?.isPrimary ?? accounts.length === 0);
   const [spending, setSpending] = useState(account?.useForSpending ?? false);
+  // Off for a backup or savings account: it stays out of Safe to spend.
+  const [daily, setDaily] = useState(!account?.backup);
   // Auto top-up (wallets): "when it goes below ₹400, add ₹3,000 from SBI".
   const main = accounts.find((a) => a.isPrimary && a.id !== account?.id) ?? accounts.find((a) => a.id !== account?.id);
   const [topUpOn, setTopUpOn] = useState(!!account?.autoTopUp);
@@ -71,10 +73,12 @@ function AccountFormBody({ account, onDone }: { account: Account | null; onDone:
       if (!accounts.some((a) => a.id === topUpFrom && a.id !== account?.id)) return setError("Pick the account the top-up comes from.");
       autoTopUp = { below, amount, fromAccountId: topUpFrom };
     }
+    // A card's dues always count: it can't be a backup.
+    const backup = type !== "credit" && !daily;
     setSaving(true);
     try {
       if (account) {
-        await updateAccount(account.id, { name: name.trim(), type, balance: stored, color, autoTopUp, creditLimit });
+        await updateAccount(account.id, { name: name.trim(), type, balance: stored, color, autoTopUp, creditLimit, backup });
         if (primary && !account.isPrimary) await setPrimaryAccount(account.id, accounts);
         if (spending !== !!account.useForSpending) await setSpendingAccount(spending ? account.id : null, accounts);
       } else {
@@ -85,6 +89,7 @@ function AccountFormBody({ account, onDone }: { account: Account | null; onDone:
           color,
           autoTopUp,
           creditLimit,
+          backup,
           isPrimary: accounts.length === 0,
           createdAt: new Date().toISOString(),
         });
@@ -151,6 +156,14 @@ function AccountFormBody({ account, onDone }: { account: Account | null; onDone:
       </Field>
       {!(account?.isPrimary) && accounts.length > 0 && (
         <Toggle checked={primary} onChange={setPrimary} label="Main account" hint="Picked first for income, investments and bills." />
+      )}
+      {type !== "credit" && (
+        <Toggle
+          checked={daily}
+          onChange={setDaily}
+          label="Count in daily spend"
+          hint="Turn off for a backup or savings account. Its money, and what's paid from it, stay out of Safe to spend until you move some into an everyday account."
+        />
       )}
       <Toggle
         checked={spending}

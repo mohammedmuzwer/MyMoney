@@ -43,6 +43,12 @@ export interface Account {
   autoTopUp?: AutoTopUp | null;
   /** Credit cards: the card's limit, like ₹5,000. What's owed is the (negative) balance. */
   creditLimit?: number | null;
+  /**
+   * A backup or savings account, kept for emergencies: left out of Safe to
+   * spend (its balance, payments made from it and spending from it) until
+   * money is moved out of it into an everyday account.
+   */
+  backup?: boolean;
   color: string;
   createdAt: string;
 }

@@ -14,6 +14,10 @@ import { isIncome, isSpending, txnDate } from "./entries";
  *
  * Today's share is worked out from the start of the day, so spending today
  * comes off today's amount; paying a bill or buying from a plan doesn't.
+ *
+ * Backup accounts (savings kept for emergencies) are left out: their
+ * balance, payments made from them and spending from them. Money moved out
+ * of one into an everyday account counts from then on.
  */
 
 export type DueBeforePay = {
@@ -29,8 +33,10 @@ export type DueBeforePay = {
 };
 
 export type SafeToSpend = {
-  /** All account balances added up; a credit card's (negative) dues count against them. */
+  /** Everyday account balances added up; a credit card's (negative) dues count against them. */
   inAccounts: number;
+  /** What's in backup accounts, left out of all of this. */
+  inBackup: number;
   /** Unpaid payments due before next salary, soonest first. */
   dues: DueBeforePay[];
   dueTotal: number;
@@ -162,18 +168,23 @@ export function safeToSpend({
   const until = payday ? new Date(payday.date.getTime() - DAY) : new Date(today.getFullYear(), today.getMonth(), daysIn(today.getFullYear(), today.getMonth()));
   const days = Math.max(1, daysBetween(today, until) + 1);
 
-  const inAccounts = round2(accounts.reduce((s, a) => s + (a.balance ?? 0), 0));
-  const dues = duesUntil(bills, entries, until, now);
+  // Backup accounts, and what's paid or spent from them, stay out of it.
+  const backup = new Set(accounts.filter((a) => a.backup).map((a) => a.id));
+  const fromBackup = (id?: string | null) => !!id && backup.has(id);
+  const inAccounts = round2(accounts.reduce((s, a) => s + (backup.has(a.id) ? 0 : (a.balance ?? 0)), 0));
+  const inBackup = round2(accounts.reduce((s, a) => s + (backup.has(a.id) ? (a.balance ?? 0) : 0), 0));
+  const everydayBills = bills.filter((b) => !fromBackup(b.accountId));
+  const dues = duesUntil(everydayBills, entries, until, now);
   const dueTotal = round2(dues.reduce((s, d) => s + d.amount, 0));
   const aside = Math.max(0, keepAside || 0);
   const free = round2(inAccounts - dueTotal - aside);
 
   // Spent today: spending not logged against a payment, less any of it that an
   // everyday plan (petrol) already set aside, as that was counted in what's due.
-  const spentTodayRaw = entries.filter((t) => sameDay(txnDate(t), now) && isSpending(t) && !t.billId);
+  const spentTodayRaw = entries.filter((t) => sameDay(txnDate(t), now) && isSpending(t) && !t.billId && !fromBackup(t.accountId));
   const raw = spentTodayRaw.reduce((s, t) => s + t.amount, 0);
   const before = new Set(spentTodayRaw);
-  const dueAtStart = duesUntil(bills, entries.filter((t) => !before.has(t)), until, now).reduce((s, d) => s + d.amount, 0);
+  const dueAtStart = duesUntil(everydayBills, entries.filter((t) => !before.has(t)), until, now).reduce((s, d) => s + d.amount, 0);
   const fromPlans = Math.max(0, dueAtStart - dueTotal);
   const spentToday = round2(Math.max(0, raw - fromPlans));
 
@@ -190,5 +201,5 @@ export function safeToSpend({
           return d >= yesterday && d <= now && incomes.some((s) => s.amount > 0 && isPayFrom(t, s));
         }) ?? null;
 
-  return { inAccounts, dues, dueTotal, keepAside: aside, free, payday, until, days, perDay, spentToday, leftToday, tomorrow, salaryJustIn };
+  return { inAccounts, inBackup, dues, dueTotal, keepAside: aside, free, payday, until, days, perDay, spentToday, leftToday, tomorrow, salaryJustIn };
 }

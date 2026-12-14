@@ -1535,9 +1535,9 @@ function safeFor(d: AskData) {
 function today(d: AskData): Answer {
   const s = safeFor(d);
   const until = s.payday ? `salary on ${dateText(s.payday.date, d.now)}` : "the month ends";
-  const parts = [`${rupees(s.inAccounts)} in your accounts`, `less ${rupees(s.dueTotal)} due before ${until}`];
+  const parts = [`${rupees(s.inAccounts)} in your ${s.inBackup !== 0 ? "everyday " : ""}accounts`, `less ${rupees(s.dueTotal)} due before ${until}`];
   if (s.keepAside > 0) parts.push(`${rupees(s.keepAside)} kept aside`);
-  const how = `That's ${parts.join(", ")}, spread over ${plural(s.days, "day")}.`;
+  const how = `That's ${parts.join(", ")}, spread over ${plural(s.days, "day")}.${s.inBackup > 0 ? ` Your backup (${rupees(s.inBackup)}) isn't counted.` : ""}`;
   let text: string;
   if (s.free < 0) text = `Nothing, sorry: what's due before ${until} is ${rupees(-s.free)} more than you have.`;
   else if (s.leftToday < 0) text = `You're ${rupees(wholeUp(-s.leftToday))} over today's ${rupees(whole(s.perDay))}.`;
@@ -1571,10 +1571,16 @@ function afford(q: Question, d: AskData): Answer {
   if (a <= s.inAccounts) {
     return {
       text: `Not without falling short. ${rupees(s.dueTotal)} is due before ${until}${s.keepAside > 0 ? `, ${rupees(s.keepAside)} is kept aside` : ""}, which leaves ${rupees(Math.max(0, s.free))} free.`,
-      note: `Spending ${rupees(a)} would leave you ${rupees(-after)} short for what's due.`,
+      note: `Spending ${rupees(a)} would leave you ${rupees(-after)} short for what's due.${s.inBackup > 0 ? ` Your backup has ${rupees(s.inBackup)} if it's an emergency.` : ""}`,
       followUps: ["What's left to pay?", "Balance in all accounts"],
     };
   }
+  if (s.inBackup > 0)
+    return {
+      text: `No: ${rupees(a)} is more than the ${rupees(s.inAccounts)} in your everyday accounts.`,
+      note: `Your backup has ${rupees(s.inBackup)}, kept for emergencies.`,
+      followUps: ["Balance in all accounts"],
+    };
   return { text: `No: ${rupees(a)} is more than the ${rupees(s.inAccounts)} in all your accounts.`, followUps: ["Balance in all accounts"] };
 }
 

@@ -168,9 +168,26 @@ function PlanSheet({ s, open, onClose }: { s: SafeToSpend; open: boolean; onClos
   return (
     <Sheet open={open} onClose={onClose} title={s.payday ? `Until salary on ${shortDate(s.payday.date)}` : `Until ${shortDate(s.until)}`}>
       <div className="text-[15px]">
-        <Row label="In your accounts" sub={accounts.map((a) => `${a.name} ${exactRupees(a.balance)}${a.balance < 0 ? " owed" : ""}`).join(" · ")}>
+        <Row
+          label={s.inBackup !== 0 ? "In your everyday accounts" : "In your accounts"}
+          sub={accounts
+            .filter((a) => !a.backup)
+            .map((a) => `${a.name} ${exactRupees(a.balance)}${a.balance < 0 ? " owed" : ""}`)
+            .join(" · ")}
+        >
           <Money value={s.inAccounts} exact />
         </Row>
+        {accounts.some((a) => a.backup) && (
+          <Row
+            label="Backup, not counted"
+            sub={`${accounts
+              .filter((a) => a.backup)
+              .map((a) => `${a.name} ${exactRupees(a.balance)}`)
+              .join(" · ")}. Nor what's paid or spent from it. Move money out when you need it.`}
+          >
+            <Money value={s.inBackup} exact className="text-ink-3" />
+          </Row>
+        )}
         <div className="border-t border-line">
           <button
             type="button"

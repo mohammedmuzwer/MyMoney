@@ -217,6 +217,7 @@ function AccountGrid({ accounts, worth, onOpen }: { accounts: Account[]; worth: 
                   <Money value={left} exact /> left
                 </span>
               )}
+              {a.backup && <span className="mt-0.5 block truncate text-[12px] text-ink-3">Backup · not in daily spend</span>}
               {outlooks?.filter((o) => o.wallet.id === a.id).map((o) => <TopUpChanceLine key={o.wallet.id} o={o} />)}
             </button>
           );
@@ -467,7 +468,10 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
   const { pay, busyId, error, sheet } = useMarkPaid();
 
   const unpaidTotal = due.reduce((s, d) => s + d.left, 0);
-  const cash = accounts.reduce((s, a) => s + (a.balance ?? 0), 0);
+  // What's left after paying, in everyday accounts: backup ones, and what's paid from them, stay out.
+  const backup = new Set(accounts.filter((a) => a.backup).map((a) => a.id));
+  const cash = accounts.reduce((s, a) => s + (backup.has(a.id) ? 0 : (a.balance ?? 0)), 0);
+  const unpaidEveryday = due.reduce((s, d) => s + (backup.has(d.bill.accountId) ? 0 : d.left), 0);
 
   // Keep the card short: the next few payments to make, the rest folded away.
   // `due` lists unpaid first (overdue, then soonest), paid last.
@@ -544,7 +548,7 @@ function DueThisMonth({ entries }: { entries: Transaction[] | null }) {
           due.length
             ? unpaidTotal > 0
               ? isCurrentMonth(month)
-                ? `${rupees(unpaidTotal)} to pay · ${cash - unpaidTotal < 0 ? `${rupees(unpaidTotal - cash)} short` : `${rupees(cash - unpaidTotal)} left after`}`
+                ? `${rupees(unpaidTotal)} to pay · ${cash - unpaidEveryday < 0 ? `${rupees(unpaidEveryday - cash)} short` : `${rupees(cash - unpaidEveryday)} left after`}`
                 : `${rupees(unpaidTotal)} still to pay`
               : "All paid"
             : undefined

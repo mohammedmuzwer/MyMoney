@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, PieChart, Repeat, Settings, Plus, Sun, Moon } from "lucide-react";
 import { isCurrentMonth, useAppStore } from "../lib/store";
@@ -111,6 +111,185 @@ function TopBar({ pathname }: { pathname: string }) {
   );
 }
 
+/** How far you scroll one way before the tab bar tucks away or comes back. */
+const TUCK_TURN_PX = 12;
+/** Near the top of a page the tab bar always shows. */
+const TUCK_BELOW_PX = 64;
+
+/**
+ * True while the phone tab bar is tucked away: you're moving down the page
+ * (swiping up). Moving back up, reaching the top, or changing tab brings it
+ * back.
+ */
+function useTucked(pathname: string): [boolean, (tucked: boolean) => void] {
+  // Kept with the page it's for, so a new tab starts with the bar shown.
+  const [state, setState] = useState({ page: pathname, tucked: false });
+  const tucked = state.page === pathname && state.tucked;
+  const set = useCallback(
+    (next: boolean) => setState((s) => (s.page === pathname && s.tucked === next ? s : { page: pathname, tucked: next })),
+    [pathname],
+  );
+  useEffect(() => {
+    let last = window.scrollY;
+    let run = 0; // how far it has gone in the current direction: + down the page, - up
+    const scrolled = () => {
+      const y = window.scrollY;
+      // iPhone's bounce past either end isn't a change of direction.
+      if (y < 0 || y > document.documentElement.scrollHeight - window.innerHeight) return;
+      const dy = y - last;
+      last = y;
+      if (y <= TUCK_BELOW_PX) {
+        run = 0;
+        set(false);
+        return;
+      }
+      if (dy === 0) return;
+      run = Math.sign(dy) === Math.sign(run) ? run + dy : dy;
+      if (run > TUCK_TURN_PX) set(true);
+      else if (run < -TUCK_TURN_PX) set(false);
+    };
+    window.addEventListener("scroll", scrolled, { passive: true });
+    return () => window.removeEventListener("scroll", scrolled);
+  }, [set]);
+  return [tucked, set];
+}
+
+/** Scrolls the bar just enough that its lit tab shows whole. */
+function showLit(bar: HTMLElement) {
+  const tab = bar.querySelector("[data-lit]")?.closest("a");
+  if (!tab) return;
+  const pad = 6;
+  if (tab.offsetLeft - pad < bar.scrollLeft) bar.scrollTo({ left: tab.offsetLeft - pad, behavior: "smooth" });
+  else if (tab.offsetLeft + tab.offsetWidth + pad > bar.scrollLeft + bar.clientWidth)
+    bar.scrollTo({ left: tab.offsetLeft + tab.offsetWidth + pad - bar.clientWidth, behavior: "smooth" });
+}
+
+/**
+ * Phone: the tabs as round buttons in a floating glass bar on the left; the
+ * lit one opens into a pill with its name. When they don't all fit, the bar
+ * scrolls sideways (its edges fade to say so) and keeps the lit one in view.
+ * Add is a tab of its own docked to the right edge, under the thumb. Moving
+ * down the page tucks the bar away and makes Add smaller; moving back up
+ * brings both back.
+ */
+function PhoneTabs({
+  lit,
+  onTap,
+  onAdd,
+}: {
+  lit: (to: string, isActive: boolean) => boolean;
+  onTap: (to: string) => (e: MouseEvent) => void;
+  onAdd: () => void;
+}) {
+  const { pathname } = useLocation();
+  const [tucked, setTucked] = useTucked(pathname);
+  const track = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+
+  // Which edges have more tabs past them, as it scrolls or a tab opens.
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    const update = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const sizes = new ResizeObserver(update);
+    sizes.observe(el);
+    for (const tab of Array.from(el.children)) sizes.observe(tab);
+    // Once a tab has opened out (its name's width settles), bring it into view.
+    const opened = (e: TransitionEvent) => {
+      if (e.propertyName === "max-width") showLit(el);
+    };
+    el.addEventListener("transitionend", opened);
+    return () => {
+      el.removeEventListener("scroll", update);
+      el.removeEventListener("transitionend", opened);
+      sizes.disconnect();
+    };
+  }, []);
+
+  // A new tab lit: bring it into view now; again once it has opened out (above).
+  useEffect(() => {
+    if (track.current) showLit(track.current);
+  }, [pathname]);
+
+  const fade = `linear-gradient(to right, ${more.left ? "transparent" : "#000"}, #000 22px, #000 calc(100% - 22px), ${more.right ? "transparent" : "#000"})`;
+  return (
+    <nav
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-center gap-2.5 pb-[max(12px,calc(env(safe-area-inset-bottom)-8px))] pl-3 lg:hidden"
+      aria-label="Main"
+    >
+      <div
+        // Tabbing onto a tucked-away tab with the keyboard brings the bar back.
+        onFocus={() => setTucked(false)}
+        className={cx(
+          "dock min-w-0 max-w-md flex-1 rounded-full p-[5px] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+          tucked ? "pointer-events-none translate-y-[calc(100%+48px)] opacity-0" : "pointer-events-auto",
+        )}
+      >
+        <div
+          ref={track}
+          className="no-scrollbar relative flex items-center justify-between gap-1 overflow-x-auto overscroll-x-contain rounded-full"
+          style={{ maskImage: fade, WebkitMaskImage: fade }}
+        >
+          {NAV.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.to === "/"}
+              onClick={onTap(item.to)}
+              aria-label={item.label}
+              className="flex h-11 shrink-0 items-center rounded-full bg-[var(--dock-bubble)] transition-transform duration-150 active:scale-95"
+            >
+              {({ isActive }) => {
+                const on = lit(item.to, isActive);
+                return (
+                  <>
+                    <span
+                      data-lit={on || undefined}
+                      className={cx(
+                        "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-300",
+                        on ? "bg-primary text-on-primary" : "text-ink-3",
+                      )}
+                    >
+                      {/* A new icon when it lights, so its little bounce plays. */}
+                      <item.icon key={on ? "on" : "off"} className={cx("h-5 w-5", on && "animate-tab-pop")} strokeWidth={on ? 2.3 : 1.9} />
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={cx(
+                        "overflow-hidden whitespace-nowrap text-[13px] font-semibold text-ink transition-[max-width,opacity,padding] ease-[cubic-bezier(0.32,1.2,0.5,1)] motion-reduce:transition-none",
+                        on ? "max-w-[110px] pl-2 pr-3.5 opacity-100 duration-500" : "max-w-0 px-0 opacity-0 duration-200",
+                      )}
+                    >
+                      {item.short}
+                    </span>
+                  </>
+                );
+              }}
+            </NavLink>
+          ))}
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-label="Add entry"
+        onClick={onAdd}
+        className={cx(
+          "pointer-events-auto ml-auto flex shrink-0 origin-right items-center rounded-l-full bg-primary text-on-primary shadow-[var(--add-shadow)] transition-[height,padding,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95 motion-reduce:transition-none",
+          tucked ? "h-11 pl-3.5 pr-[max(14px,calc(env(safe-area-inset-right)+10px))]" : "h-[54px] pl-[18px] pr-[max(20px,calc(env(safe-area-inset-right)+14px))]",
+        )}
+      >
+        <Plus className={cx("h-6 w-6 transition-transform duration-300 motion-reduce:transition-none", tucked && "scale-[0.84]")} strokeWidth={2.5} />
+      </button>
+    </nav>
+  );
+}
+
 /**
  * App frame: a sidebar on laptops, a bottom tab bar on phones, and the
  * entry form, which any screen can open.
@@ -185,70 +364,7 @@ export default function AppShell() {
         style={{ background: "linear-gradient(to top, color-mix(in srgb, var(--bg) 90%, transparent) 35%, transparent)" }}
       />
 
-      {/*
-        Phone: the five tabs as round buttons in a floating glass bar. The lit
-        one opens into a pill with its name where there's room (phones 420px
-        and wider); on narrower ones it's just filled. Add sits on its own
-        beside it, under the thumb.
-      */}
-      <nav
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-[max(12px,calc(env(safe-area-inset-bottom)-8px))] lg:hidden"
-        aria-label="Main"
-      >
-        <div className="mx-auto flex max-w-md items-center gap-2">
-          <div className="dock pointer-events-auto flex min-w-0 flex-1 items-center justify-between gap-1 rounded-full p-[5px]">
-            {NAV.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === "/"}
-                onClick={tapTab(item.to)}
-                aria-label={item.label}
-                className={({ isActive }) =>
-                  cx(
-                    "flex h-11 min-w-11 basis-11 items-center overflow-hidden rounded-full bg-[var(--dock-bubble)] transition-[flex-grow,transform] duration-500 ease-[cubic-bezier(0.32,1.2,0.5,1)] active:scale-95 motion-reduce:transition-none",
-                    lit(item.to, isActive) ? "grow max-[419px]:grow-0" : "grow-0",
-                  )
-                }
-              >
-                {({ isActive }) => {
-                  const on = lit(item.to, isActive);
-                  return (
-                    <>
-                      <span
-                        className={cx(
-                          "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-300",
-                          on ? "bg-primary text-on-primary" : "text-ink-3",
-                        )}
-                      >
-                        {/* A new icon when it lights, so its little bounce plays. */}
-                        <item.icon key={on ? "on" : "off"} className={cx("h-5 w-5", on && "animate-tab-pop")} strokeWidth={on ? 2.3 : 1.9} />
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className={cx(
-                          "min-w-0 truncate pl-2 pr-3 text-[13px] font-semibold text-ink transition-opacity motion-reduce:transition-none max-[419px]:hidden",
-                          on ? "opacity-100 delay-150 duration-300" : "opacity-0 duration-100",
-                        )}
-                      >
-                        {item.short}
-                      </span>
-                    </>
-                  );
-                }}
-              </NavLink>
-            ))}
-          </div>
-          <button
-            type="button"
-            aria-label="Add entry"
-            onClick={() => openEntry()}
-            className="pointer-events-auto flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full bg-primary text-on-primary shadow-[var(--add-shadow)] transition-transform duration-150 active:scale-90"
-          >
-            <Plus className="h-6 w-6" strokeWidth={2.5} />
-          </button>
-        </div>
-      </nav>
+      <PhoneTabs lit={lit} onTap={tapTab} onAdd={() => openEntry()} />
 
       <EntryForm />
       <Toast />
